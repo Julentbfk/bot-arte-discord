@@ -1,0 +1,11 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./datos:/app/datos            # base de datos (publicaciones, preguntas)
+      - ./feeds.json:/app/feeds.json  # fuentes del newsletter: puedes editarlas sin reconstruir
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

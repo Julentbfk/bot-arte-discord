@@ -1,0 +1,215 @@
+{
+  "_nota": "Fuentes del newsletter. ambito: internacional | espana | madrid | barcelona. Puedes añadir o quitar; 'python probar_fuentes.py noticias' dice cuáles funcionan.",
+  "feeds": [
+    {
+      "nombre": "3DJuegos",
+      "url": "https://www.3djuegos.com/feedburner.xml",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Vandal",
+      "url": "https://vandal.elespanol.com/xml.cgi",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Eurogamer España",
+      "url": "https://www.eurogamer.es/feed",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "VGC",
+      "url": "https://www.videogameschronicle.com/feed/",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Gematsu",
+      "url": "https://www.gematsu.com/feed",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Nintendo Life",
+      "url": "https://www.nintendolife.com/feeds/latest",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Espinof",
+      "url": "https://www.espinof.com/feedburner.xml",
+      "temas": [
+        "cine"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Fotogramas",
+      "url": "https://www.fotogramas.es/rss/all.xml/",
+      "temas": [
+        "cine"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Variety",
+      "url": "https://variety.com/feed/",
+      "temas": [
+        "cine",
+        "musica",
+        "teatro"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Deadline",
+      "url": "https://deadline.com/feed/",
+      "temas": [
+        "cine"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Mondo Sonoro",
+      "url": "https://www.mondosonoro.com/feed/",
+      "temas": [
+        "musica"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Jenesaispop",
+      "url": "https://jenesaispop.com/feed/",
+      "temas": [
+        "musica"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Pitchfork",
+      "url": "https://pitchfork.com/feed/feed-news/rss",
+      "temas": [
+        "musica"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "El País Cultura",
+      "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/cultura/portada",
+      "temas": [
+        "cultura"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Europa Press Cultura",
+      "url": "https://www.europapress.es/rss/rss.aspx?ch=00126",
+      "temas": [
+        "cultura"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "La Vanguardia Cultura",
+      "url": "https://www.lavanguardia.com/rss/cultura.xml",
+      "temas": [
+        "cultura"
+      ],
+      "ambito": "barcelona"
+    },
+    {
+      "nombre": "masdearte",
+      "url": "https://masdearte.com/feed/",
+      "temas": [
+        "pintura",
+        "escultura",
+        "fotografia"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "Hyperallergic",
+      "url": "https://hyperallergic.com/feed/",
+      "temas": [
+        "pintura",
+        "escultura",
+        "fotografia"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Dezeen",
+      "url": "https://www.dezeen.com/feed/",
+      "temas": [
+        "arquitectura",
+        "moda"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "ArchDaily",
+      "url": "https://feeds.feedburner.com/Archdaily",
+      "temas": [
+        "arquitectura"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Vogue España",
+      "url": "https://www.vogue.es/feed/rss",
+      "temas": [
+        "moda"
+      ],
+      "ambito": "espana"
+    },
+    {
+      "nombre": "80 Level",
+      "url": "https://80.lv/feed/",
+      "temas": [
+        "videojuegos",
+        "cine"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Game Developer",
+      "url": "https://www.gamedeveloper.com/rss.xml",
+      "temas": [
+        "videojuegos"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "befores & afters",
+      "url": "https://beforesandafters.com/feed/",
+      "temas": [
+        "cine",
+        "videojuegos"
+      ],
+      "ambito": "internacional"
+    },
+    {
+      "nombre": "Cartoon Brew",
+      "url": "https://www.cartoonbrew.com/feed",
+      "temas": [
+        "cine"
+      ],
+      "ambito": "internacional"
+    }
+  ],
+  "agenda_madrid": "https://datos.madrid.es/egob/catalogo/206974-0-agenda-eventos-culturales-100.json"
+}

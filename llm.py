@@ -1,0 +1,197 @@
+"""
+Modelos de IA gratuitos con respaldo automático.
+
+Orden: Groq (gpt-oss-120b) -> Gemini Flash -> Groq rápido (gpt-oss-20b) -> Ollama local (opcional).
+Si un proveedor falla o agota su cupo, se usa el siguiente y el agotado se aparta un rato.
+"""
+
+import asyncio
+import json
+import logging
+import re
+import time
+
+import aiohttp
+
+import config
+import db
+
+log = logging.getLogger("bot-arte.llm")
+TIMEOUT = aiohttp.ClientTimeout(total=60)
+TIMEOUT_BUSQUEDA = aiohttp.ClientTimeout(total=120)
+_PENSAMIENTO = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
+class SinModelo(Exception):
+    pass
+
+
+def _extra_groq() -> dict:
+    # gpt-oss "razona" antes de responder: poco razonamiento y sin devolverlo = más rápido y barato
+    return {"reasoning_effort": "low", "include_reasoning": False}
+
+
+def _proveedores() -> list[dict]:
+    lista = []
+    if config.GROQ_API_KEY:
+        lista.append({"nombre": "Groq", "url": "https://api.groq.com/openai/v1",
+                      "clave": config.GROQ_API_KEY, "modelo": config.GROQ_MODELO, "extra": _extra_groq()})
+    if config.GEMINI_API_KEY:
+        extra = {"reasoning_effort": config.GEMINI_RAZONAMIENTO} if config.GEMINI_RAZONAMIENTO else {}
+        lista.append({"nombre": "Gemini", "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                      "clave": config.GEMINI_API_KEY, "modelo": config.GEMINI_MODELO, "extra": extra})
+    if config.GROQ_API_KEY and config.GROQ_MODELO_RAPIDO:
+        lista.append({"nombre": "Groq rápido", "url": "https://api.groq.com/openai/v1",
+                      "clave": config.GROQ_API_KEY, "modelo": config.GROQ_MODELO_RAPIDO, "extra": _extra_groq()})
+    if config.OLLAMA_URL:
+        lista.append({"nombre": "Ollama", "url": config.OLLAMA_URL.rstrip("/") + "/v1",
+                      "clave": "", "modelo": config.OLLAMA_MODELO, "extra": {}})
+    return lista
+
+
+PROVEEDORES = _proveedores()
+_apartado_hasta: dict[str, float] = {}
+
+
+def descripcion() -> str:
+    return " → ".join(f"{p['nombre']} ({p['modelo']})" for p in PROVEEDORES) or "ninguno configurado"
+
+
+async def _peticion(s: aiohttp.ClientSession, p: dict, mensajes: list[dict], max_tokens: int,
+                    temperatura: float, json_mode: bool, herramientas: list | None = None,
+                    reintento: bool = False) -> tuple[str, int, dict]:
+    """Una llamada a un proveedor. Devuelve (texto, tokens, mensaje completo de la respuesta)."""
+    margen = 1024 if ("gpt-oss" in p["modelo"] or "gemini" in p["modelo"]) else 0
+    # el razonamiento interno de estos modelos también cuenta como tokens de salida
+    cuerpo = {"model": p["modelo"], "messages": mensajes, "max_tokens": max_tokens + margen,
+              "temperature": temperatura, **p["extra"]}
+    if json_mode:
+        cuerpo["response_format"] = {"type": "json_object"}
+    if herramientas:
+        cuerpo["tools"] = herramientas
+        cuerpo["tool_choice"] = "auto"
+    headers = {"Authorization": f"Bearer {p['clave']}"} if p["clave"] else {}
+    repetir = lambda **kw: _peticion(s, p, mensajes, max_tokens, temperatura, json_mode,  # noqa: E731
+                                     herramientas, **kw)
+    espera = TIMEOUT_BUSQUEDA if herramientas else TIMEOUT
+    async with s.post(f"{p['url']}/chat/completions", json=cuerpo, headers=headers, timeout=espera) as r:
+        texto_error = "" if r.status < 400 else await r.text()
+        if r.status == 400 and "include_reasoning" in texto_error:
+            p["extra"].pop("include_reasoning", None)
+            return await repetir()
+        if r.status == 400 and p["extra"] and "reasoning" in texto_error.lower() and not herramientas:
+            p["extra"] = {}  # este modelo no acepta el parámetro: se quita y se reintenta
+            return await repetir()
+        if r.status in (500, 502, 503) and not reintento:
+            await asyncio.sleep(4)  # saturación momentánea: un reintento antes de pasar al siguiente
+            return await repetir(reintento=True)
+        if r.status == 429:
+            espera = float(r.headers.get("retry-after", "0") or 0)
+            # cupo diario agotado -> apartar 1 hora; por minuto -> lo que diga el proveedor
+            _apartado_hasta[p["nombre"]] = time.time() + (3600 if "day" in texto_error.lower() else max(espera, 60))
+            raise RuntimeError(f"429 cupo agotado: {texto_error[:200]}")
+        if r.status >= 400:
+            raise RuntimeError(f"{r.status}: {texto_error[:300]}")
+        datos = await r.json(content_type=None)
+    mensaje = datos["choices"][0]["message"]
+    texto = _PENSAMIENTO.sub("", (mensaje.get("content") or "")).strip()
+    if not texto:
+        raise RuntimeError("respuesta vacía")
+    tokens = int((datos.get("usage") or {}).get("total_tokens") or 0)
+    return texto, tokens, mensaje
+
+
+async def _llamar(s, p, mensajes, max_tokens, temperatura, json_mode) -> tuple[str, int]:
+    texto, tokens, _ = await _peticion(s, p, mensajes, max_tokens, temperatura, json_mode)
+    return texto, tokens
+
+
+def _error(e: Exception) -> str:
+    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__  # p.ej. TimeoutError sin mensaje
+
+
+async def chat(s: aiohttp.ClientSession, system: str, mensajes: list[dict], max_tokens: int = 600,
+               temperatura: float = 0.5, json_mode: bool = False) -> tuple[str, str]:
+    """Devuelve (texto, nombre del proveedor que respondió)."""
+    todos = [{"role": "system", "content": system}, *mensajes]
+    errores = []
+    for p in PROVEEDORES:
+        if _apartado_hasta.get(p["nombre"], 0) > time.time():
+            continue
+        try:
+            texto, tokens = await _llamar(s, p, todos, max_tokens, temperatura, json_mode)
+            db.anotar_uso(p["nombre"], tokens)
+            return texto, p["nombre"]
+        except Exception as e:  # noqa: BLE001
+            log.warning("Proveedor %s falló: %s", p["nombre"], _error(e))
+            errores.append(f"{p['nombre']}: {_error(e)}")
+    raise SinModelo("; ".join(errores) or "No hay proveedores de IA configurados o disponibles")
+
+
+def puede_buscar() -> bool:
+    return any(p["nombre"].startswith("Groq") and "gpt-oss" in p["modelo"] and not p.get("sin_busqueda")
+               and _apartado_hasta.get(p["nombre"], 0) <= time.time() for p in PROVEEDORES)
+
+
+_URL = re.compile(r"https?://[^\s\"'<>)\]\\]+")
+
+
+async def chat_con_busqueda(s: aiohttp.ClientSession, system: str, mensajes: list[dict],
+                            max_tokens: int = 700) -> tuple[str, str, set[str]]:
+    """
+    Como chat(), pero los modelos gpt-oss de Groq pueden buscar en internet si lo necesitan
+    (búsqueda integrada de Groq). Devuelve (texto, proveedor, URLs que aparecieron en la búsqueda).
+    Si la búsqueda no está disponible, responde sin ella.
+    """
+    todos = [{"role": "system", "content": system}, *mensajes]
+    errores = []
+    for p in PROVEEDORES:
+        if _apartado_hasta.get(p["nombre"], 0) > time.time():
+            continue
+        puede_buscar = p["nombre"].startswith("Groq") and "gpt-oss" in p["modelo"] \
+            and not p.get("sin_busqueda")
+        if puede_buscar:
+            try:
+                texto, tokens, mensaje = await _peticion(s, p, todos, max_tokens, 0.4, False,
+                                                         herramientas=[{"type": "browser_search"}])
+                db.anotar_uso(p["nombre"], tokens)
+                usadas = set(_URL.findall(json.dumps(mensaje.get("executed_tools") or [], ensure_ascii=False)))
+                return texto, p["nombre"], {u.rstrip(".,;") for u in usadas}
+            except Exception as e:  # noqa: BLE001
+                log.warning("Búsqueda web con %s falló: %s", p["nombre"], _error(e))
+                if "429" in str(e):
+                    errores.append(f"{p['nombre']}: {_error(e)}")
+                    continue
+                if any(x in str(e).lower() for x in ("browser_search", "tool", "not supported", "unsupported")):
+                    p["sin_busqueda"] = True  # este modelo/cuenta no admite búsqueda: no volver a intentarlo
+        try:
+            texto, tokens = await _llamar(s, p, todos, max_tokens, 0.4, False)
+            db.anotar_uso(p["nombre"], tokens)
+            return texto, p["nombre"], set()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Proveedor %s falló: %s", p["nombre"], _error(e))
+            errores.append(f"{p['nombre']}: {_error(e)}")
+    raise SinModelo("; ".join(errores) or "No hay proveedores de IA configurados o disponibles")
+
+
+def extraer_json(texto: str) -> dict:
+    """Lee el JSON de la respuesta aunque venga rodeado de texto o de ```."""
+    try:
+        return json.loads(texto)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", texto, re.S)
+        if not m:
+            raise
+        return json.loads(m.group(0))
+
+
+async def chat_json(s, system: str, mensajes: list[dict], max_tokens: int = 700,
+                    temperatura: float = 0.4) -> tuple[dict, str]:
+    texto, proveedor = await chat(s, system, mensajes, max_tokens, temperatura, json_mode=True)
+    try:
+        return extraer_json(texto), proveedor
+    except (json.JSONDecodeError, ValueError):
+        # segundo intento sin modo JSON forzado (algunos modelos lo llevan mal)
+        texto, proveedor = await chat(s, system + "\nResponde SOLO con un objeto JSON válido.", mensajes,
+                                      max_tokens, temperatura, json_mode=False)
+        return extraer_json(texto), proveedor

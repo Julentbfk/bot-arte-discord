@@ -1,0 +1,329 @@
+"""
+Bot de Discord de cultura y arte.
+
+Publicaciones automáticas (ver programador.py) y comandos:
+  /pregunta id pregunta   -> conversación sobre una publicación (3 preguntas por persona y publicación)
+  /publicar-ahora         -> (administradores) publica ya un dato de arte o el newsletter, para pruebas
+  /reponer                -> (administradores) prepara ya publicaciones en reserva
+  /estado                 -> (administradores) reserva, próximas horas y uso de la IA
+"""
+
+import asyncio
+import logging
+import re
+
+import discord
+from discord import app_commands
+
+import config
+import db
+import fuentes
+import llm
+import programador
+import redaccion
+import web
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("discord").setLevel(logging.WARNING)
+log = logging.getLogger("bot-arte")
+
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+         "noviembre", "diciembre"]
+COLOR = discord.Color.from_rgb(176, 141, 87)
+
+
+def _enlace(f: dict) -> str:
+    nombre = re.sub(r"[\[\]]", "", f["nombre"])
+    url = f["url"].replace(" ", "%20").replace(")", "%29")
+    return f"[{nombre}]({url})"
+
+
+def trocear(texto: str, limite: int = 1900) -> list[str]:
+    trozos = []
+    while len(texto) > limite:
+        corte = texto.rfind("\n", 0, limite)
+        if corte < limite // 2:
+            corte = texto.rfind(" ", 0, limite)
+        trozos.append(texto[:corte if corte > 0 else limite])
+        texto = texto[corte if corte > 0 else limite:].lstrip()
+    return trozos + ([texto] if texto else [])
+
+
+# ---------------------------------------------------------------- formato de las publicaciones
+def embed_arte(pub: dict, numero: int) -> discord.Embed:
+    info = fuentes.ARTES.get(pub["arte"], fuentes.GENERAL)
+    apoyan = max(1, int(pub["extra"].get("apoyan", 1)))
+    citadas, otras = pub["fuentes"][:apoyan], pub["fuentes"][apoyan:]
+    partes = [f"**{pub['ficha']}**", pub["cuerpo"], "",
+              redaccion.ETIQUETAS.get(pub["verificacion"], ""),
+              "📚 **Fuente:** " + " · ".join(_enlace(f) for f in citadas)]
+    if otras:
+        partes.append("🔎 **Para saber más:** " + " · ".join(_enlace(f) for f in otras))
+    embed = discord.Embed(title=f"#{numero:04d} · {info['emoji']} {info['nombre']} · "
+                                f"{redaccion.nombre_tipo(pub['arte'], pub['tipo'], pub['extra'].get('sujeto'), pub['titulo'])}"[:256],
+                          url=citadas[0]["url"] if citadas else None,
+                          description="\n".join(partes)[:4000], color=COLOR)
+    if pub.get("imagen"):
+        embed.set_image(url=pub["imagen"])
+    embed.set_footer(text=f"¿Quieres saber más? Usa /pregunta id:{numero}")
+    return embed
+
+
+def embed_newsletter(pub: dict, numero: int) -> discord.Embed:
+    fecha = db.ahora()
+    titulo = f"📰 #{numero:04d} · Newsletter cultural · {DIAS[fecha.weekday()]} {fecha.day} de {MESES[fecha.month - 1]}"
+    bloques = []
+    for it in pub["extra"].get("items", []):
+        bloques.append(f"{it['emoji']} **{it['titular']}**\n{it['texto']}\n🔗 {_enlace({'nombre': it['fuente'], 'url': it['url']})}")
+    embed = discord.Embed(title=titulo[:256], description="\n\n".join(bloques)[:4000], color=COLOR)
+    embed.set_footer(text=f"¿Dudas sobre alguna noticia? Usa /pregunta id:{numero}")
+    return embed
+
+
+# ---------------------------------------------------------------- bot
+class BotArte(discord.Client):
+    def __init__(self) -> None:
+        super().__init__(intents=discord.Intents.default())  # solo comandos: no necesita leer mensajes
+        self.tree = app_commands.CommandTree(self)
+        self.sesion = None
+
+    async def setup_hook(self) -> None:
+        self.sesion = web.nueva_sesion()
+        fuentes.es_repetida = db.clave_usada
+        if config.GUILD_ID:
+            guild = discord.Object(int(config.GUILD_ID))
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+        else:
+            await self.tree.sync()
+        asyncio.create_task(programador.bucle(self))
+
+    async def close(self) -> None:
+        if self.sesion:
+            await self.sesion.close()
+        await super().close()
+
+    async def canal(self) -> discord.abc.Messageable:
+        return self.get_channel(config.CANAL_ID) or await self.fetch_channel(config.CANAL_ID)
+
+    async def enviar(self, pub: dict) -> int | None:
+        """Publica en el canal. Devuelve el número visible (#0147)."""
+        numero = db.marcar_publicada(pub["id"], None)
+        try:
+            embed = embed_newsletter(pub, numero) if pub["clase"] == "newsletter" else embed_arte(pub, numero)
+            mensaje = await (await self.canal()).send(embed=embed)
+        except Exception:
+            db.revertir_a_reserva(pub["id"])
+            raise
+        db.actualizar_mensaje(pub["id"], mensaje.id)
+        log.info("Publicada #%04d (%s %s)", numero, pub["clase"], pub.get("arte") or "")
+        return numero
+
+
+bot = BotArte()
+
+
+# ---------------------------------------------------------------- /pregunta
+def system_pregunta(pub: dict) -> str:
+    if pub["clase"] == "newsletter":
+        publicado = "\n".join(f"- {it['titular']}: {it['texto']}" for it in pub["extra"].get("items", []))
+    else:
+        publicado = f"{pub['ficha']}\n{pub['cuerpo']}"
+    material = "\n\n".join(f"[{i}] {f['nombre']}\n{f['texto']}" for i, f in enumerate(pub["fuentes"], 1))
+    return f"""Eres un experto en arte y cultura (cine, música, teatro, arquitectura, pintura, fotografía, escultura, moda y videojuegos) que responde preguntas en un canal de Discord.
+Responde en el idioma de la pregunta (normalmente español de España), de forma clara y amena, en menos de 170 palabras.
+
+LO QUE SE PUBLICÓ:
+{publicado}
+
+FUENTES DE LA PUBLICACIÓN:
+{material}
+
+Cómo responder:
+1. Si la respuesta está en las FUENTES DE LA PUBLICACIÓN, úsalas y cita cada dato con su número, por ejemplo [1].
+2. Si no está, o si te piden buscar algo, usa la búsqueda web. Prefiere fuentes fiables: museos, instituciones,
+   enciclopedias y medios conocidos. Cita esos datos como [web] e indica el nombre del sitio, por ejemplo "según The Guardian [web]".
+   Si un dato solo aparece en blogs o foros, añade "(sin confirmar)".
+3. Puedes tratar temas polémicos o escándalos si están documentados; cuéntalos con rigor, sin sensacionalismo.
+4. Nunca inventes fechas, cifras, precios, citas ni enlaces. No escribas URLs: el bot añade los enlaces.
+5. Si después de buscar sigues sin poder responder, empieza tu respuesta EXACTAMENTE con [SIN_RESPUESTA] y explica brevemente por qué.
+6. Si la pregunta no tiene que ver con la publicación, respóndela brevemente si es cultural, o reconduce con amabilidad.
+7. IMÁGENES: el bot puede mostrar imágenes. Si te piden una foto o imagen, o si ver una obra concreta ayuda mucho
+   a entender la respuesta, añade AL FINAL una línea por imagen con este formato exacto (máximo 3):
+   [IMAGEN: nombre de la obra o persona tal como se buscaría en Wikipedia]
+   Por ejemplo: [IMAGEN: Getty Center]. Nunca digas que no puedes mostrar imágenes ni pongas enlaces a imágenes.
+Los mensajes anteriores de la conversación son preguntas de la misma persona sobre esta publicación."""
+
+
+def _enlaces_web(urls: set[str], fuentes_pub: list[dict], maximo: int = 4) -> list[str]:
+    """Enlaces de la búsqueda web (los ha visto el buscador, no los ha escrito el modelo), mejores primero."""
+    ya = {web.dominio(f["url"]) for f in fuentes_pub}
+    vistos, salida = set(), []
+    for u in sorted(urls, key=lambda u: (web.nivel_de(u), len(u))):
+        d = web.dominio(u)
+        if not d or d in ya or d in vistos or web.excluido(u):
+            continue
+        vistos.add(d)
+        etiqueta = "" if web.nivel_de(u) <= 2 else " (sin confirmar)"
+        salida.append(f"-# 🌐 {d}{etiqueta}: <{u}>")
+        if len(salida) >= maximo:
+            break
+    return salida
+
+
+@bot.tree.command(name="pregunta", description="Pregunta sobre una publicación del bot (usa su número)")
+@app_commands.describe(id="Número de la publicación, por ejemplo 147", pregunta="Tu pregunta")
+async def cmd_pregunta(interaction: discord.Interaction, id: int, pregunta: str) -> None:
+    pub = db.por_numero(id)
+    if not pub or pub["estado"] != "publicada":
+        await interaction.response.send_message(f"No encuentro la publicación #{id:04d}.", ephemeral=True)
+        return
+    anteriores = db.preguntas_de(pub["id"], interaction.user.id)
+    usadas = sum(1 for a in anteriores if a.get("contada", 1))
+    if usadas >= config.PREGUNTAS_POR_PERSONA:
+        await interaction.response.send_message(
+            f"Ya has hecho {config.PREGUNTAS_POR_PERSONA} preguntas sobre la #{id:04d}. ¡Prueba con otra publicación!",
+            ephemeral=True)
+        return
+    if db.preguntas_hoy() >= config.PREGUNTAS_MAX_DIA:
+        await interaction.response.send_message("Hoy ya se ha alcanzado el máximo de preguntas del servidor. "
+                                                "¡Vuelve mañana!", ephemeral=True)
+        return
+    await interaction.response.defer(thinking=True)
+    mensajes = []
+    for a in anteriores[-4:]:
+        mensajes += [{"role": "user", "content": a["pregunta"]}, {"role": "assistant", "content": a["respuesta"]}]
+    mensajes.append({"role": "user", "content": pregunta[:800]})
+    try:
+        respuesta, _, urls = await llm.chat_con_busqueda(bot.sesion, system_pregunta(pub), mensajes, 600)
+    except Exception:  # noqa: BLE001
+        log.exception("Error respondiendo a una pregunta")
+        await interaction.followup.send("Ahora mismo no puedo responder (la IA no está disponible). "
+                                        "Inténtalo en un rato; no se ha gastado tu pregunta.")
+        return
+
+    sin_respuesta = respuesta.lstrip().startswith("[SIN_RESPUESTA]")
+    respuesta = respuesta.replace("[SIN_RESPUESTA]", "").strip()
+    pedidas = [m.strip() for m in _MARCA_IMAGEN.findall(respuesta)][:3]
+    respuesta = _MARCA_IMAGEN.sub("", respuesta).strip()
+    db.guardar_pregunta(pub["id"], interaction.user.id, interaction.user.display_name, pregunta, respuesta,
+                        contada=not sin_respuesta)
+
+    citadas = sorted({int(n) for n in re.findall(r"\[(\d+)\]", respuesta) if 1 <= int(n) <= len(pub["fuentes"])})
+    lineas = [f"-# [{n}] {pub['fuentes'][n - 1]['nombre']}: <{pub['fuentes'][n - 1]['url']}>" for n in citadas]
+    if "[web]" in respuesta.lower() or urls:
+        lineas += _enlaces_web(urls, pub["fuentes"])
+    quedan = config.PREGUNTAS_POR_PERSONA - usadas - (0 if sin_respuesta else 1)
+    pie = ("-# Esta pregunta no se ha descontado porque no he encontrado la respuesta." if sin_respuesta else
+           f"-# Te {'queda' if quedan == 1 else 'quedan'} {quedan} {'pregunta' if quedan == 1 else 'preguntas'}"
+           f" sobre esta publicación.")
+    texto = (f"💬 **{interaction.user.display_name}** sobre **#{id:04d} · {pub['titulo']}**\n> {pregunta[:300]}\n\n"
+             f"{respuesta}\n" + "\n".join(lineas) + f"\n{pie}")
+    for trozo in trocear(texto):
+        await interaction.followup.send(trozo, suppress_embeds=True)
+    if pedidas:
+        await enviar_imagenes(interaction, pedidas)
+
+
+_MARCA_IMAGEN = re.compile(r"\[\s*IMAGEN\s*:\s*([^\]\n]{2,120})\]", re.I)
+
+
+async def enviar_imagenes(interaction: discord.Interaction, titulos: list[str]) -> None:
+    """Busca cada obra en Wikipedia/Wikimedia Commons y envía sus imágenes (libres) con enlace a su página."""
+    embeds, sin_imagen, vistas = [], [], set()
+    for titulo in titulos:
+        try:
+            img = await fuentes.imagen_de(bot.sesion, titulo)
+        except Exception:  # noqa: BLE001
+            img = None
+        if not img or img["imagen"] in vistas:
+            sin_imagen.append(titulo)
+            continue
+        vistas.add(img["imagen"])
+        e = discord.Embed(title=img["titulo"][:256], url=img["url"] or None, color=COLOR)
+        e.set_image(url=img["imagen"])
+        e.set_footer(text="Imagen: Wikipedia / Wikimedia Commons")
+        embeds.append(e)
+    if embeds:
+        await interaction.followup.send(embeds=embeds)
+    if sin_imagen:
+        await interaction.followup.send(f"-# No he encontrado una imagen libre de: {', '.join(sin_imagen)}.")
+
+
+@cmd_pregunta.autocomplete("id")
+async def autocompletar_id(interaction: discord.Interaction, actual: str) -> list[app_commands.Choice[int]]:
+    filas = db.ultimas_publicadas(25, actual.strip().lstrip("#").lstrip("0"))
+    return [app_commands.Choice(name=f"#{f['numero']:04d} · {(f['titulo'] or '')[:85]}", value=f["numero"])
+            for f in filas]
+
+
+# ---------------------------------------------------------------- comandos de administración
+OPCIONES_ARTE = [app_commands.Choice(name=f"{v['emoji']} {v['nombre']}", value=k) for k, v in fuentes.ARTES.items()]
+
+
+@bot.tree.command(name="publicar-ahora", description="(Admin) Publica ya en el canal, para pruebas")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+@app_commands.describe(que="Qué publicar", arte="Arte concreto (solo para publicaciones de arte)")
+@app_commands.choices(que=[app_commands.Choice(name="Publicación de arte", value="arte"),
+                           app_commands.Choice(name="Newsletter", value="newsletter")], arte=OPCIONES_ARTE)
+async def cmd_publicar(interaction: discord.Interaction, que: app_commands.Choice[str],
+                       arte: app_commands.Choice[str] | None = None) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        if que.value == "newsletter":
+            numero = await programador.publicar_newsletter(bot, db.ahora().date().isoformat())
+        else:
+            numero = await programador.publicar_arte(bot, arte.value if arte else None)
+    except Exception as e:  # noqa: BLE001
+        log.exception("Error en /publicar-ahora")
+        await interaction.followup.send(f"Error: {type(e).__name__}: {str(e)[:300]}", ephemeral=True)
+        return
+    await interaction.followup.send(f"Publicado #{numero:04d} en <#{config.CANAL_ID}>." if numero else
+                                    "No se pudo publicar (mira los registros con `docker compose logs bot`).",
+                                    ephemeral=True)
+
+
+@bot.tree.command(name="reponer", description="(Admin) Prepara ya publicaciones en reserva")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+@app_commands.describe(cuantas="Cuántas preparar como máximo (por defecto 3)")
+async def cmd_reponer(interaction: discord.Interaction, cuantas: app_commands.Range[int, 1, 20] = 3) -> None:
+    await interaction.response.send_message(f"Preparando hasta {cuantas} publicaciones en segundo plano. "
+                                            "Consulta /estado en unos minutos.", ephemeral=True)
+    asyncio.create_task(programador.reponer_reserva(bot.sesion, config.RESERVA_POR_ARTE, maximo_nuevas=cuantas))
+
+
+@bot.tree.command(name="estado", description="(Admin) Reserva, horarios y uso de la IA")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+async def cmd_estado(interaction: discord.Interaction) -> None:
+    reserva = db.reserva_por_arte()
+    lineas = ["**Reserva por arte**"]
+    lineas += [f"{v['emoji']} {v['nombre']}: {reserva.get(k, 0)}" for k, v in fuentes.ARTES.items()]
+    hn = config.HORA_NEWSLETTER
+    horas = ", ".join(f"{h:02d}:{m:02d}" for h, m in config.HORAS_PUBLICACION)
+    lineas += ["", f"**Horario:** newsletter {hn[0]:02d}:{hn[1]:02d} · arte {horas} · descanso: "
+                   f"{DIAS[config.DIA_DESCANSO]} ({config.ZONA})",
+               f"**IA:** {llm.descripcion()}",
+               f"**Preguntas hoy:** {db.preguntas_hoy()} / {config.PREGUNTAS_MAX_DIA}"]
+    uso = db.uso_hoy()
+    if uso:
+        lineas.append("**Uso de la IA hoy:** " + " · ".join(f"{u['proveedor']}: {u['llamadas']} llamadas, "
+                                                             f"{u['tokens']:,} tokens" for u in uso))
+    await interaction.response.send_message("\n".join(lineas), ephemeral=True)
+
+
+@bot.event
+async def on_ready() -> None:
+    log.info("Conectado como %s · canal %s · IA: %s", bot.user, config.CANAL_ID, llm.descripcion())
+
+
+if __name__ == "__main__":
+    faltan = [n for n, v in [("DISCORD_TOKEN", config.DISCORD_TOKEN), ("CANAL_ID", config.CANAL_ID)] if not v]
+    if faltan:
+        raise SystemExit(f"Faltan variables en .env: {', '.join(faltan)}")
+    if not llm.PROVEEDORES:
+        raise SystemExit("No hay ninguna IA configurada: pon al menos GROQ_API_KEY o GEMINI_API_KEY en .env")
+    bot.run(config.DISCORD_TOKEN, log_handler=None)
