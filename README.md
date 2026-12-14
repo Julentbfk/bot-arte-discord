@@ -1,53 +1,67 @@
-# Bot de arte y cultura para Discord
+# Bot de arte para Discord · v6
 
-Publica automáticamente en uno o varios canales, de uno o varios servidores (hora peninsular española):
+Publica obras de arte en uno o varios canales, de uno o varios servidores (hora peninsular española):
 
-- **Lunes a sábado, 13:00 y 18:00:** un «Dato curioso» sobre una obra de arte (o un estilo o técnica vistos en las obras), de dos artes distintas. Sin newsletter ni noticias.
-- **Domingo:** no publica. Cada noche prepara unas pocas publicaciones para la reserva.
+- **Lunes a sábado, 13:00 y 18:00:** una obra de dos artes distintas. Se envía a todos los canales con el mismo
+  número, y cada canal la recibe con el formato de su **modo**.
+- **Domingo:** no publica. Cada noche prepara publicaciones para la reserva.
 
 Artes (6): música, teatro, arquitectura, pintura, fotografía y escultura. Nunca personas, eventos ni actualidad.
-Cada publicación lleva la ficha de la obra, un texto de 2-3 frases (75 palabras como máximo, unas 6 líneas en PC),
-una etiqueta de verificación (✅ / ℹ️ / ⚠️), las fuentes con enlace y la imagen de la obra.
 
-Los miembros preguntan con `/pregunta id:147 pregunta:...`: una pregunta por persona y publicación, solo sobre esa
-publicación. Las que no tienen nada que ver se rechazan en privado. Las respuestas son visibles en el canal.
+## Modos por canal (nuevo en la v6)
+
+| | Modo «dato» | Modo «obra» |
+|---|---|---|
+| Ficha (obra — autor · año · lugar) | Sí | Sí |
+| Dato curioso (2-3 frases verificadas) | Sí | No |
+| Fuentes | Fuente y «Para saber más» | Un enlace «Más información» (museo o Wikipedia) |
+| Imagen | Sí | Sí |
+| Música | — | Vídeo de YouTube que se reproduce dentro de Discord |
+
+Un servidor puede tener, por ejemplo, un canal galería en modo «obra» y otro de datos en modo «dato» con la misma
+publicación. Si todos los canales son «obra», el bot prepara las publicaciones **sin IA**.
+
+No hay `/pregunta`: se quitó en la v6.
+
+## Configuración
+
+En `.env`:
+
+```
+CANALES=111111111111111111:dato,222222222222222222:obra   # sin «:modo», el canal es «dato»
+CANAL_GESTOR=333333333333333333                            # obligatorio para los comandos de administración
+```
+
+Comandos (solo administradores, y solo en el canal gestor):
+
+- `/canal accion:Añadir canal:#arte modo:Obra` · `accion:Cambiar modo` · `accion:Quitar` · `accion:Ver`
+- `/estado` · `/reponer` · `/publicar-ahora`
 
 ## Puesta en marcha rápida
 
 ```bash
-cp .env.example .env      # rellena DISCORD_TOKEN y GROQ_API_KEY como mínimo (y CANALES, o usa /canal)
+cp .env.example .env      # rellena DISCORD_TOKEN, CANALES, CANAL_GESTOR y GROQ_API_KEY
 docker compose build
-docker compose run --rm bot python probar_fuentes.py ia               # diagnóstico de la IA
-docker compose run --rm bot python probar_fuentes.py generar pintura 3  # 3 publicaciones de prueba
-docker compose run --rm bot python probar_fuentes.py filtro           # prueba del filtro de /pregunta
+docker compose run --rm bot python probar_fuentes.py ia                  # diagnóstico de la IA
+docker compose run --rm bot python probar_fuentes.py generar musica 2 obra  # obras de prueba sin IA (con YouTube)
+docker compose run --rm bot python probar_fuentes.py generar pintura 2      # según los modos de tus canales
 docker compose up -d
 docker compose logs -f bot
 ```
 
-La guía completa (cuentas, servidor gratuito en Google Cloud, actualización a la v5, instalación, pruebas y mantenimiento) está en el documento que acompaña a este proyecto.
+La guía completa (cuentas, servidor gratuito en Google Cloud, actualizaciones e historial de versiones) está en el
+documento que acompaña a este proyecto.
 
 ## Archivos
 
 | Archivo | Qué hace |
 |---|---|
-| `bot.py` | Discord: publicaciones y comandos |
+| `bot.py` | Discord: formatos de cada modo, comandos del canal gestor y bienvenida |
+| `canales.py` | Canales y su modo (`.env` + `/canal`) |
 | `programador.py` | Calendario, reserva y reparto de artes |
-| `redaccion.py` | «Dato curioso»: curiosidad, redacción corta, control de copia y verificación |
-| `fuentes.py` | Wikidata, Wikipedia, museos (AIC, Cleveland, V&A), Europeana, búsqueda web |
+| `redaccion.py` | Preparación: sin IA (modo obra) o «Dato curioso» con IA |
+| `fuentes.py` | Wikidata (incluido el vídeo de YouTube), Wikipedia, museos (AIC, Cleveland, V&A), Europeana, búsqueda web |
+| `web.py` | Descargas, fiabilidad de las webs y comprobación de los vídeos de YouTube |
 | `llm.py` | IA gratuita con respaldo: Groq → Gemini → Groq rápido |
 | `db.py` | Base de datos SQLite en `datos/bot.db` |
-| `probar_fuentes.py` | Diagnóstico de IA y fuentes, publicaciones de prueba y prueba del filtro de preguntas |
-
-Comandos de administración: `/canal`, `/publicar-ahora`, `/reponer` y `/estado` (solo administradores).
-
-## Varios servidores y canales
-
-1. Invita al bot al otro servidor con la misma URL de invitación (scopes `bot` y `applications.commands`).
-   Los comandos `/` aparecen solos en cuanto entra.
-2. Al entrar, el bot deja un mensaje de bienvenida con el botón **Elegir canal**. Un administrador lo pulsa,
-   elige el canal en un desplegable que solo ve él y el mensaje de bienvenida se borra solo.
-   También se puede usar `/canal accion:Añadir este canal` dentro del canal, y `/canal accion:Quitar este canal` para dejar de publicar.
-
-Cada publicación se envía a todos los canales con el mismo número, así que `/pregunta id:147` funciona en cualquiera.
-Los límites de preguntas son comunes a todos los servidores (protegen el cupo gratuito de la IA).
-También puedes poner los canales en `.env` (`CANALES=id1,id2`).
+| `probar_fuentes.py` | Diagnóstico de IA y fuentes, y publicaciones de prueba |

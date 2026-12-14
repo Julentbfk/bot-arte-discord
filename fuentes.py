@@ -278,7 +278,8 @@ async def ficha_wikidata(s, qid: str, titulo: str = "") -> dict:
         clase = "obra"
     else:
         clase = "tema"  # un estilo, una etapa, una técnica...
-    return {"linea": linea, "clase": clase, "imagen": imagen}
+    youtube = next((v for v in _valores(claims, "P1651") if isinstance(v, str)), None)  # vídeo de YouTube
+    return {"linea": linea, "clase": clase, "imagen": imagen, "youtube": youtube}
 
 
 # Solo se publican obras y estilos/técnicas
@@ -313,7 +314,7 @@ async def _ficha_desde_wikipedia(s, arte: str, titulo_es: str, titulo_en: str | 
         fuentes.append(_fuente("Wikipedia (español)", es["url"], es["texto"], 1, "wikipedia"))
     if en:
         fuentes.append(_fuente("Wikipedia (inglés)", en["url"], en["texto"], 1, "wikipedia"))
-    ficha = {"linea": principal["titulo"], "clase": "tema", "imagen": None}
+    ficha = {"linea": principal["titulo"], "clase": "tema", "imagen": None, "youtube": None}
     if qid:
         try:
             ficha = await ficha_wikidata(s, qid, principal["titulo"])
@@ -328,15 +329,21 @@ async def _ficha_desde_wikipedia(s, arte: str, titulo_es: str, titulo_en: str | 
     return {"clave": clave, "arte": arte, "sujeto": ficha["clase"],
             "titulo": principal["titulo"], "ficha": ficha["linea"] or principal["titulo"],
             "imagen": principal.get("imagen") or ficha["imagen"] or (en or {}).get("imagen"),
-            "fuentes": fuentes}
+            "youtube": ficha.get("youtube"), "fuentes": fuentes}
 
 
-def _consulta_sparql(prop: str, clases: list[str], minimo: int, limite: int = 1000) -> str:
+# Con canales «obra», la música necesita vídeo de YouTube: se piden a Wikidata solo obras que lo tengan
+necesita_youtube = lambda: False  # noqa: E731  (lo sustituye el bot según los modos de los canales)
+
+
+def _consulta_sparql(prop: str, clases: list[str], minimo: int, limite: int = 1000, youtube: bool = False) -> str:
     valores = " ".join(f"wd:{q}" for q in clases)
+    filtro_youtube = "?item wdt:P1651 ?video ." if youtube else ""
     return f"""
 SELECT ?item ?es ?en WHERE {{
   VALUES ?clase {{ {valores} }}
   ?item wdt:{prop} ?clase ; wikibase:sitelinks ?n .
+  {filtro_youtube}
   FILTER(?n >= {minimo})
   ?es schema:about ?item ; schema:isPartOf <https://es.wikipedia.org/> .
   OPTIONAL {{ ?en schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> . }}
@@ -352,12 +359,15 @@ async def _desde_wikidata(s, arte: str, sujeto: str | None) -> dict | None:
     if not consultas:
         return None
     i, (_, prop, clases, minimo) = random.choice(consultas)
-    clave_pool = f"{arte}:{i}"
+    youtube = arte == "musica" and necesita_youtube()
+    if youtube:
+        minimo = max(5, minimo // 3)  # con vídeo hay menos obras: se baja el mínimo de idiomas
+    clave_pool = f"{arte}:{i}:{'yt' if youtube else ''}"
     cache = _pools.get(clave_pool)
     if not cache or time.time() - cache[0] > CACHE_SEGUNDOS:
         try:
             datos = await web.get_json(s, "https://query.wikidata.org/sparql",
-                                       {"query": _consulta_sparql(prop, clases, minimo), "format": "json"},
+                                       {"query": _consulta_sparql(prop, clases, minimo, youtube=youtube), "format": "json"},
                                        headers={"Accept": "application/sparql-results+json"},
                                        timeout=web.aiohttp.ClientTimeout(total=TIMEOUT_SPARQL))
         except Exception:
@@ -671,6 +681,17 @@ async def obtener_ficha(s, arte: str, sujeto: str | None = None) -> dict:
         if ficha and ficha.get("fuentes") and not es_repetida(ficha["clave"]):
             return ficha
     raise NoEncontrado(f"{arte}/{sujeto}")
+
+
+def mejor_enlace(lista_fuentes: list[dict]) -> dict | None:
+    """El enlace de «Más información» del modo obra: un museo o institución si lo hay; si no, Wikipedia en español."""
+    if not lista_fuentes:
+        return None
+    def orden(f):
+        museo = f["nivel"] == 1 and f["familia"] not in ("wikipedia",)
+        return (0 if museo else 1 if "español" in f["nombre"] else 2 if f["familia"] == "wikipedia" else 3,
+                f["nivel"])
+    return min(lista_fuentes, key=orden)
 
 
 def material(ficha: dict) -> str:

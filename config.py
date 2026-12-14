@@ -25,9 +25,26 @@ def _ids(texto: str) -> list[int]:
 
 # Discord
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-# Canales donde publica: CANALES (varios, separados por comas) y/o el antiguo CANAL_ID.
-# Además, los administradores pueden añadir canales desde Discord con /canal (se guardan en la base de datos).
-CANALES = list(dict.fromkeys(_ids(os.getenv("CANALES", "")) + _ids(os.getenv("CANAL_ID", ""))))
+MODOS = ("dato", "obra")  # dato = «Dato curioso» con texto · obra = solo la obra (ficha, imagen, enlace)
+
+
+def _canales_con_modo(texto: str) -> dict[int, str]:
+    """'111:dato, 222:obra, 333' -> {111: 'dato', 222: 'obra', 333: 'dato'} (sin modo = dato)."""
+    salida = {}
+    for trozo in re.split(r"[,;\s]+", texto or ""):
+        canal, _, modo = trozo.strip().partition(":")
+        if canal.isdigit():
+            modo = modo.strip().lower()
+            salida[int(canal)] = modo if modo in MODOS else "dato"
+    return salida
+
+
+# Canales donde publica: CANALES (varios, separados por comas, cada uno con :dato u :obra) y/o el antiguo CANAL_ID.
+# Además, los administradores pueden añadir canales desde el canal gestor con /canal (se guardan en la base de datos).
+MODOS_ENV = {**_canales_con_modo(os.getenv("CANAL_ID", "")), **_canales_con_modo(os.getenv("CANALES", ""))}
+CANALES = list(MODOS_ENV)
+# Canal(es) gestor: los comandos de administración solo funcionan ahí (uno por servidor, separados por comas)
+CANAL_GESTOR = _ids(os.getenv("CANAL_GESTOR", ""))
 # GUILD_ID ya no hace falta: los comandos se registran solos en cada servidor donde está el bot.
 
 # Calendario (hora peninsular española; el cambio de hora es automático)
@@ -36,11 +53,6 @@ HORAS_PUBLICACION = _horas(os.getenv("HORAS_PUBLICACION", "13:00,18:00"))
 DIA_DESCANSO = _int("DIA_DESCANSO", 6)          # 0 = lunes ... 6 = domingo
 RESERVA_POR_ARTE = _int("RESERVA_POR_ARTE", 2)  # publicaciones preparadas por arte
 RESERVA_NOCHE = _int("RESERVA_NOCHE", 4)        # cuántas prepara como máximo cada noche
-
-# Preguntas
-PREGUNTAS_POR_PERSONA = _int("PREGUNTAS_POR_PERSONA", 1)   # por persona y publicación
-RECHAZOS_MAX_DIA = _int("RECHAZOS_MAX_DIA", 3)             # preguntas fuera de tema por persona y día
-PREGUNTAS_MAX_DIA = _int("PREGUNTAS_MAX_DIA", 150)         # total del servidor
 
 # IA (proveedores gratuitos, en orden de preferencia)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()

@@ -1,5 +1,15 @@
 """
-Prepara las publicaciones de arte («Dato curioso») en seis pasos:
+Prepara las publicaciones de arte. Desde la v6 hay dos formas:
+
+  · Sin IA (si todos los canales están en modo «obra»): ficha, imagen, enlace de «Más información» y, en música,
+    el vídeo de YouTube. Se guarda con tipo 'obra' y sin texto.
+  · Con IA (si algún canal está en modo «dato»): el «Dato curioso» completo, con tipo 'dato'. Sirve para los dos
+    modos: los canales «obra» lo reciben sin el texto.
+
+Si hay canales «obra», solo se eligen obras (no estilos ni técnicas) y la música necesita un vídeo de YouTube que
+funcione (se comprueba con YouTube al preparar y otra vez al publicar).
+
+El «Dato curioso» se prepara en seis pasos:
 
   1. Elegir el tema (fuentes.obtener_ficha): una OBRA (80 %) o un ESTILO / TÉCNICA (20 %). Nunca personas,
      eventos ni actualidad. Sin imagen no hay publicación (salvo en música, si ninguna imagen encaja).
@@ -23,9 +33,11 @@ import random
 import re
 from urllib.parse import unquote
 
+import canales
 import db
 import fuentes
 import llm
+import web
 
 log = logging.getLogger("bot-arte.redaccion")
 
@@ -294,7 +306,9 @@ def juzgar(ver: dict, frases: list[str], total: int) -> tuple[list[list[int]] | 
 
 
 # ----------------------------------------------------------------------------- Proceso completo
-def elegir_sujeto() -> str:
+def elegir_sujeto(solo_obras: bool = False) -> str:
+    if solo_obras:
+        return "obra"
     return random.choices(list(PESO_SUJETO), weights=list(PESO_SUJETO.values()))[0]
 
 
@@ -334,17 +348,44 @@ async def _redactar(s, ficha: dict, curiosidad: dict, material: str, imagen: str
     return texto, proveedor, encaja
 
 
-async def _preparar_una(s, arte: str, sujeto_pedido: str) -> int:
+def _guardar_obra(ficha: dict, imagen: str | None, youtube: str | None) -> int:
+    """Publicación sin IA (modo «obra»): ficha, imagen, enlace y vídeo."""
+    enlace = fuentes.mejor_enlace(ficha["fuentes"])
+    pub_id = db.guardar_publicacion({
+        "clase": "arte", "tipo": "obra", "arte": ficha["arte"], "clave": ficha["clave"], "titulo": ficha["titulo"],
+        "ficha": ficha["ficha"], "cuerpo": "", "verificacion": None,
+        "fuentes": [enlace] if enlace else [], "imagen": imagen,
+        "extra": {"sujeto": ficha["sujeto"], "youtube": youtube, "enlace": enlace, "sin_ia": True}})
+    log.info("Preparada sin IA #%s %s: %s%s", pub_id, ficha["arte"], ficha["titulo"],
+             f" (YouTube {youtube})" if youtube else "")
+    return pub_id
+
+
+async def _preparar_una(s, arte: str, sujeto_pedido: str, con_ia: bool = True, solo_obras: bool = False) -> int:
     # 1. Elegir el tema
     try:
         ficha = await fuentes.obtener_ficha(s, arte, sujeto_pedido)
     except fuentes.NoEncontrado:
+        if sujeto_pedido == "obra":
+            raise
         ficha = await fuentes.obtener_ficha(s, arte, None)
     clave = ficha["clave"]
+    youtube = None
     try:
+        if solo_obras and ficha["sujeto"] != "obra":
+            raise Descartada("solo se publican obras mientras haya canales «obra»")
         imagen = await _imagen(s, ficha)
         if not imagen and arte != "musica":
             raise Descartada("sin imagen libre")
+        if arte == "musica" and solo_obras:
+            # Con canales «obra», la música tiene que poder escucharse dentro de Discord: solo YouTube, comprobado
+            youtube = ficha.get("youtube")
+            if not youtube:
+                raise Descartada("música sin vídeo de YouTube en Wikidata")
+            if not await web.youtube_funciona(s, youtube):
+                raise Descartada(f"el vídeo de YouTube {youtube} no se puede reproducir en Discord")
+        if not con_ia:
+            return _guardar_obra(ficha, imagen, youtube)
 
         # 2. Investigar (búsqueda web y lectura de páginas); si no hay búsqueda de Groq, Brave si está configurado
         if await fuentes.investigar(s, ficha) == 0:
@@ -400,6 +441,7 @@ async def _preparar_una(s, arte: str, sujeto_pedido: str) -> int:
         "ficha": ficha["ficha"], "cuerpo": " ".join(frases), "verificacion": etiqueta,
         "fuentes": [ficha["fuentes"][n - 1] for n in orden], "imagen": imagen,
         "extra": {"apoyan": len(usadas), "proveedor": proveedor, "sujeto": ficha["sujeto"],
+                  "youtube": youtube, "enlace": fuentes.mejor_enlace(ficha["fuentes"]),
                   "curiosidad": curiosidad.get("tipo"), "rareza": _entero(curiosidad.get("rareza")),
                   "palabras": palabras, "caracteres": caracteres}})
     log.info("Preparada #%s %s/%s: %s (%s, curiosidad %s, %d palabras, %d fuentes)", pub_id, arte,
@@ -407,11 +449,18 @@ async def _preparar_una(s, arte: str, sujeto_pedido: str) -> int:
     return pub_id
 
 
-async def preparar(s, arte: str, intentos: int = 4) -> int | None:
-    """Prepara una publicación de arte y la guarda en reserva. Devuelve su id o None."""
-    for _ in range(intentos):
+async def preparar(s, arte: str, intentos: int = 4, con_ia: bool | None = None,
+                   solo_obras: bool | None = None) -> int | None:
+    """
+    Prepara una publicación de arte y la guarda en reserva. Devuelve su id o None.
+    Por defecto decide según los canales: con IA si hay alguno «dato»; solo obras si hay alguno «obra».
+    """
+    con_ia = canales.hay_canales_dato() if con_ia is None else con_ia
+    solo_obras = canales.hay_canales_obra() if solo_obras is None else solo_obras
+    # sin IA cada intento es barato (solo Wikipedia/Wikidata/YouTube): se permiten más
+    for _ in range(intentos if con_ia else intentos * 2):
         try:
-            return await _preparar_una(s, arte, elegir_sujeto())
+            return await _preparar_una(s, arte, elegir_sujeto(solo_obras), con_ia, solo_obras)
         except Descartada:
             continue
     return None

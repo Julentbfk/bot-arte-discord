@@ -1,4 +1,4 @@
-"""Base de datos SQLite: publicaciones, preguntas, tareas hechas, canales y uso de la IA."""
+"""Base de datos SQLite: publicaciones, tareas hechas, canales (con su modo) y uso de la IA."""
 
 import datetime
 import json
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS publicaciones (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     numero INTEGER UNIQUE,            -- número visible (#0147), se asigna al publicar
     clase TEXT NOT NULL,              -- 'arte' ('newsletter' en versiones anteriores a la v5)
-    tipo TEXT NOT NULL,               -- 'dato' (v5); 'sabias' | 'obra' | 'autor' | 'newsletter' antes
+    tipo TEXT NOT NULL,               -- 'dato' (con texto) | 'obra' (sin texto, v6); antes 'sabias', 'autor'...
     arte TEXT,
     estado TEXT NOT NULL,             -- 'lista' | 'publicada' | 'descartada'
     clave TEXT UNIQUE,                -- identificador de la obra/tema para no repetir
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS publicaciones (
     imagen TEXT, extra TEXT,
     creada TEXT, publicada TEXT, mensaje_id TEXT
 );
-CREATE TABLE IF NOT EXISTS preguntas (
+CREATE TABLE IF NOT EXISTS preguntas (    -- sin uso desde la v6 (ya no hay /pregunta)
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pub_id INTEGER, usuario_id TEXT, usuario TEXT,
     pregunta TEXT, respuesta TEXT, fecha TEXT
@@ -49,9 +49,14 @@ try:  # migración v5: preguntas rechazadas por no tener que ver con la publicac
     _con.commit()
 except sqlite3.OperationalError:
     pass
+try:  # migración v6: modo de cada canal ('dato' u 'obra'); los añadidos antes quedan en 'dato'
+    _con.execute("ALTER TABLE canales ADD COLUMN modo TEXT DEFAULT 'dato'")
+    _con.commit()
+except sqlite3.OperationalError:
+    pass
 # Migración v5: la reserva preparada con el formato anterior (textos largos, autores, videojuegos, cine, moda,
 # newsletter) no se publica. Se borra (no tiene número) para que esas obras puedan volver a prepararse.
-_borradas = _con.execute("DELETE FROM publicaciones WHERE estado='lista' AND tipo != 'dato'").rowcount
+_borradas = _con.execute("DELETE FROM publicaciones WHERE estado='lista' AND tipo NOT IN ('dato', 'obra')").rowcount
 _con.commit()
 if _borradas:
     print(f"Migración v5: {_borradas} publicaciones de la reserva anterior eliminadas")
@@ -98,15 +103,29 @@ def descartar_clave(clave: str) -> None:
     _con.commit()
 
 
-def reserva_por_arte() -> dict[str, int]:
-    filas = _con.execute("SELECT arte, COUNT(*) n FROM publicaciones WHERE estado='lista' AND clase='arte' "
-                         "GROUP BY arte").fetchall()
+def _filtro_texto(con_texto: bool) -> str:
+    """Con canales «dato» solo sirven las publicaciones con texto; si todos son «obra», sirve cualquiera."""
+    return " AND tipo='dato'" if con_texto else ""
+
+
+def reserva_por_arte(con_texto: bool = True) -> dict[str, int]:
+    filas = _con.execute("SELECT arte, COUNT(*) n FROM publicaciones WHERE estado='lista' AND clase='arte'"
+                         + _filtro_texto(con_texto) + " GROUP BY arte").fetchall()
     return {f["arte"]: f["n"] for f in filas}
 
 
-def sacar_de_reserva(arte: str) -> dict | None:
-    return _fila(_con.execute("SELECT * FROM publicaciones WHERE estado='lista' AND clase='arte' AND arte=? "
-                              "ORDER BY id LIMIT 1", (arte,)).fetchone())
+def sacar_de_reserva(arte: str, con_texto: bool = True, saltar: tuple = ()) -> dict | None:
+    huecos = ",".join("?" * len(saltar))
+    extra = f" AND id NOT IN ({huecos})" if saltar else ""
+    return _fila(_con.execute("SELECT * FROM publicaciones WHERE estado='lista' AND clase='arte' AND arte=?"
+                              + _filtro_texto(con_texto) + extra + " ORDER BY id LIMIT 1",
+                              (arte, *saltar)).fetchone())
+
+
+def descartar_publicacion(pub_id: int) -> None:
+    """Saca una publicación de la reserva (por ejemplo, si su vídeo de YouTube ha dejado de funcionar)."""
+    _con.execute("UPDATE publicaciones SET estado='descartada' WHERE id=? AND estado='lista'", (pub_id,))
+    _con.commit()
 
 
 def marcar_publicada(pub_id: int, mensaje_id: int | None) -> int:
@@ -155,44 +174,6 @@ def arte_publicado_hoy() -> list[str]:
     return [f["arte"] for f in filas]
 
 
-# ---------------------------------------------------------------- preguntas
-def preguntas_usadas(pub_id: int, usuario_id: int) -> int:
-    """Preguntas que cuentan para el límite: respondidas, ni rechazadas ni sin respuesta."""
-    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE pub_id=? AND usuario_id=? AND contada=1 "
-                        "AND COALESCE(rechazada, 0)=0", (pub_id, str(usuario_id))).fetchone()[0]
-
-
-def preguntas_hoy() -> int:
-    """Preguntas respondidas hoy (las rechazadas no gastan el cupo del servidor)."""
-    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ? AND COALESCE(rechazada, 0)=0",
-                        (_hoy(),)).fetchone()[0]
-
-
-def rechazos_hoy(usuario_id: int | None = None) -> int:
-    """Preguntas rechazadas hoy por no tener que ver con la publicación (de una persona o de todo el servidor)."""
-    if usuario_id is None:
-        return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ? AND rechazada=1",
-                            (_hoy(),)).fetchone()[0]
-    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ? AND rechazada=1 "
-                        "AND usuario_id=?", (_hoy(), str(usuario_id))).fetchone()[0]
-
-
-def ultimos_rechazos(n: int = 5) -> list[dict]:
-    filas = _con.execute("SELECT p.usuario, p.pregunta, pub.numero FROM preguntas p "
-                         "LEFT JOIN publicaciones pub ON pub.id = p.pub_id WHERE substr(p.fecha, 1, 10) = ? "
-                         "AND p.rechazada=1 ORDER BY p.id DESC LIMIT ?", (_hoy(), n)).fetchall()
-    return [dict(f) for f in filas]
-
-
-def guardar_pregunta(pub_id: int, usuario_id: int, usuario: str, pregunta: str, respuesta: str,
-                     contada: bool = True, rechazada: bool = False) -> None:
-    _con.execute("INSERT INTO preguntas (pub_id, usuario_id, usuario, pregunta, respuesta, fecha, contada, "
-                 "rechazada) VALUES (?,?,?,?,?,?,?,?)",
-                 (pub_id, str(usuario_id), usuario, pregunta, respuesta, ahora().isoformat(), int(contada),
-                  int(rechazada)))
-    _con.commit()
-
-
 # ---------------------------------------------------------------- tareas
 
 
@@ -210,10 +191,17 @@ def canales() -> list[dict]:
     return [dict(f) for f in _con.execute("SELECT * FROM canales ORDER BY fecha").fetchall()]
 
 
-def anadir_canal(canal_id: int, guild_id: int, nombre: str, servidor: str, por: str) -> bool:
+def anadir_canal(canal_id: int, guild_id: int, nombre: str, servidor: str, por: str, modo: str = "dato") -> bool:
     """Devuelve False si ya estaba."""
-    cur = _con.execute("INSERT OR IGNORE INTO canales VALUES (?,?,?,?,?,?)",
-                       (str(canal_id), str(guild_id), nombre, servidor, por, ahora().isoformat()))
+    cur = _con.execute("INSERT OR IGNORE INTO canales (canal_id, guild_id, nombre, servidor, anadido_por, fecha, modo) "
+                       "VALUES (?,?,?,?,?,?,?)",
+                       (str(canal_id), str(guild_id), nombre, servidor, por, ahora().isoformat(), modo))
+    _con.commit()
+    return cur.rowcount > 0
+
+
+def cambiar_modo(canal_id: int, modo: str) -> bool:
+    cur = _con.execute("UPDATE canales SET modo=? WHERE canal_id=?", (modo, str(canal_id)))
     _con.commit()
     return cur.rowcount > 0
 
