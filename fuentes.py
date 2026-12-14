@@ -1,11 +1,11 @@
 """
-Fuentes de obras, artistas y temas de las 9 artes.
+Fuentes de obras, estilos y técnicas de las 6 artes (desde la v5, sin personas ni eventos).
 
 obtener_ficha() devuelve:
 {
   "clave": "wd:Q12418",          # para no repetir nunca la misma obra
   "arte": "pintura",
-  "sujeto": "obra" | "persona" | "evento" | "tema",
+  "sujeto": "obra" | "tema",      # tema = un estilo, una etapa o una técnica
   "titulo": "Las meninas",
   "ficha": "Las meninas — cuadro de Diego Velázquez · 1656 · Museo del Prado",   # datos estructurados
   "imagen": "https://..." | None,
@@ -42,105 +42,88 @@ class NoEncontrado(Exception):
 es_repetida = lambda clave: False  # noqa: E731
 
 # ----------------------------------------------------------------------------- Artes
-# wikidata: (sujeto, propiedad, [clases], mínimo de Wikipedias en otros idiomas)
-#   P31 = es un/una · P106 = ocupación · P452 = sector
+# Desde la v5 el bot solo habla de OBRAS (y de estilos o técnicas vistos en las obras): nada de personas,
+# eventos ni actualidad. Sin cine, videojuegos ni moda.
+# wikidata: (sujeto, propiedad, [clases], mínimo de Wikipedias en otros idiomas)   P31 = es un/una
+# busquedas: semillas de obras para buscar en Wikipedia · estilos: semillas de estilos, etapas y técnicas
 ARTES: dict[str, dict] = {
-    "cine": {
-        "nombre": "Cine", "emoji": "🎬",
-        "wikidata": [("obra", "P31", ["Q11424"], 60), ("persona", "P106", ["Q2526255"], 45),
-                     ("persona", "P106", ["Q33999"], 90)],
-        "busquedas": ["película muda", "cine de animación", "película de ciencia ficción", "nouvelle vague",
-                      "neorrealismo italiano", "expresionismo alemán cine", "cine negro", "western",
-                      "cine español", "efectos especiales cine", "banda sonora de película"],
-        "museos": {},
-    },
     "musica": {
         "nombre": "Música", "emoji": "🎼",
         "wikidata": [("obra", "P31", ["Q105543609", "Q207628", "Q1344"], 15),
                      ("obra", "P31", ["Q482994", "Q134556", "Q7366"], 35),
-                     ("persona", "P106", ["Q36834"], 30), ("obra", "P31", ["Q34379"], 30)],
-        "busquedas": ["ópera italiana", "sinfonía", "álbum de rock", "instrumento musical", "compositor barroco",
-                      "flamenco", "jazz", "zarzuela", "música electrónica", "música medieval", "bolero"],
+                     ("obra", "P31", ["Q34379"], 30)],
+        "busquedas": ["ópera italiana", "sinfonía", "álbum de rock", "instrumento musical", "concierto barroco",
+                      "zarzuela", "cantata", "réquiem", "suite para orquesta", "canción popular", "órgano histórico"],
+        "estilos": ["música barroca", "contrapunto", "fuga (música)", "música del Rococó", "canto gregoriano",
+                    "polifonía renacentista", "dodecafonismo", "música minimalista", "flamenco", "jazz modal",
+                    "bel canto", "leitmotiv"],
         "museos": {},
     },
     "teatro": {
         "nombre": "Teatro", "emoji": "🎭",
-        "wikidata": [("obra", "P31", ["Q25379", "Q2743"], 15), ("persona", "P106", ["Q214917"], 30),
-                     ("obra", "P31", ["Q24354"], 15)],
-        "busquedas": ["teatro griego", "teatro del Siglo de Oro", "teatro del absurdo", "commedia dell'arte",
-                      "teatro isabelino", "teatro kabuki", "teatro musical", "Broadway", "dramaturgo"],
-        "museos": {"vam": "theatre costume stage design"},
+        "wikidata": [("obra", "P31", ["Q25379", "Q2743"], 15), ("obra", "P31", ["Q24354"], 15)],
+        "busquedas": ["obra de teatro del Siglo de Oro", "tragedia griega", "comedia griega", "obra de Shakespeare",
+                      "obra de teatro del absurdo", "auto sacramental", "teatro romano", "corral de comedias",
+                      "drama romántico", "teatro kabuki obra"],
+        "estilos": ["commedia dell'arte", "teatro del absurdo", "teatro kabuki", "teatro nō", "esperpento",
+                    "teatro épico", "tragedia griega", "comedia del arte", "escenografía barroca", "máscara teatral"],
+        "museos": {"vam": "theatre stage design"},
     },
     "arquitectura": {
         "nombre": "Arquitectura", "emoji": "🏛️",
         "wikidata": [("obra", "P31", ["Q16970", "Q2977", "Q23413", "Q16560", "Q11303", "Q12280", "Q33506",
-                                      "Q44539", "Q32815", "Q4989906", "Q57821"], 25),
-                     ("persona", "P106", ["Q42973"], 25)],
-        "busquedas": ["catedral gótica", "arquitectura modernista", "rascacielos", "arquitectura islámica",
-                      "palacio barroco", "arquitectura brutalista", "templo romano", "arquitectura románica",
-                      "puente histórico", "arquitectura japonesa", "Bauhaus", "arquitectura mudéjar"],
+                                      "Q44539", "Q32815", "Q4989906", "Q57821"], 25)],
+        "busquedas": ["catedral gótica", "edificio modernista", "rascacielos histórico", "mezquita",
+                      "palacio barroco", "edificio brutalista", "templo romano", "iglesia románica",
+                      "puente histórico", "templo japonés", "edificio de la Bauhaus", "iglesia mudéjar"],
+        "estilos": ["arquitectura gótica", "arquitectura románica", "arquitectura mudéjar", "arco de herradura",
+                    "bóveda de crucería", "arbotante", "arquitectura barroca", "modernismo catalán",
+                    "arquitectura brutalista", "arquitectura islámica", "orden clásico", "rosetón"],
         "museos": {},
     },
     "pintura": {
         "nombre": "Pintura", "emoji": "🖼️",
-        "wikidata": [("obra", "P31", ["Q3305213"], 12), ("persona", "P106", ["Q1028181"], 45)],
-        "busquedas": ["pintura barroca", "retrato renacentista", "pintura impresionista",
+        "wikidata": [("obra", "P31", ["Q3305213"], 12)],
+        "busquedas": ["cuadro barroco", "retrato renacentista", "cuadro impresionista",
                       "cuadro del Museo del Prado", "pintura flamenca", "fresco renacentista",
-                      "pintura surrealista", "expresionismo abstracto", "ukiyo-e", "bodegón", "muralismo mexicano"],
+                      "cuadro surrealista", "cuadro expresionista", "ukiyo-e", "bodegón", "mural mexicano"],
+        "estilos": ["claroscuro", "tenebrismo", "sfumato", "trampantojo", "puntillismo", "impresionismo",
+                    "pintura al temple", "pintura al óleo", "perspectiva atmosférica", "veladura",
+                    "pintura gótica", "pintura románica", "expresionismo abstracto", "fauvismo"],
         "museos": {"aic": "Painting", "cleveland": "Painting"},
     },
     "fotografia": {
         "nombre": "Fotografía", "emoji": "📷",
-        "wikidata": [("obra", "P31", ["Q125191"], 5), ("persona", "P106", ["Q33231"], 25)],
-        "busquedas": ["fotografía histórica", "fotoperiodismo", "daguerrotipo", "fotografía de guerra",
-                      "fotógrafo documental", "fotografía artística", "fotografía de moda"],
+        "wikidata": [("obra", "P31", ["Q125191"], 5)],
+        "busquedas": ["fotografía histórica", "fotografía de guerra", "daguerrotipo", "fotografía documental",
+                      "fotografía icónica", "fotografía artística"],
+        "estilos": ["pictorialismo", "daguerrotipo", "calotipo", "fotomontaje", "fotografía estenopeica",
+                    "cianotipia", "Nueva Objetividad (fotografía)", "fotografía directa", "solarización"],
         "museos": {"aic": "Photograph", "cleveland": "Photograph"},
     },
     "escultura": {
         "nombre": "Escultura", "emoji": "🗿",
-        "wikidata": [("obra", "P31", ["Q860861"], 8), ("persona", "P106", ["Q1281618"], 30)],
+        "wikidata": [("obra", "P31", ["Q860861"], 8)],
         "busquedas": ["escultura griega", "escultura románica", "escultura barroca", "escultura de bronce",
-                      "escultura moderna", "imaginería española", "escultura monumental", "escultura egipcia"],
+                      "escultura moderna", "paso de Semana Santa", "escultura monumental", "escultura egipcia"],
+        "estilos": ["contrapposto", "imaginería española", "fundición a la cera perdida", "relieve (escultura)",
+                    "kuros", "escultura policromada", "escultura gótica", "escultura románica", "estofado",
+                    "talla en madera"],
         "museos": {"aic": "Sculpture", "cleveland": "Sculpture"},
-    },
-    "moda": {
-        "nombre": "Moda", "emoji": "👗",
-        "wikidata": [("persona", "P106", ["Q3501317"], 20)],  # diseñadores; sin marcas ni empresas
-        "busquedas": ["alta costura", "historia del traje", "Cristóbal Balenciaga", "Madeleine Vionnet",
-                      "Elsa Schiaparelli", "corsé", "vestuario teatral", "moda de los años 20", "indumentaria",
-                      "miriñaque", "moda japonesa", "bordado", "Mariano Fortuny y Madrazo"],
-        "museos": {"vam": "dress"},
-    },
-    "videojuegos": {
-        "nombre": "Videojuegos", "emoji": "🎮",
-        "wikidata": [("obra", "P31", ["Q7889"], 40), ("persona", "P106", ["Q3630699"], 15)],
-        "busquedas": ["diseño de videojuegos", "arte conceptual videojuego", "música de videojuegos",
-                      "videojuego independiente", "pixel art", "dirección de arte videojuego",
-                      "captura de movimiento", "actor de voz videojuego", "motor de videojuego",
-                      "compositor de videojuegos", "diseñador de videojuegos"],
-        "museos": {"igdb": True},
     },
 }
 
 GENERAL = {"nombre": "Arte", "emoji": "🎨"}
 
-# Clases de Wikidata que indican un evento (festival, exposición, concierto, estreno...)
+# Clases de Wikidata que indican un evento (festival, exposición, concierto, estreno...): no se publican
 CLASES_EVENTO = {"Q1656682", "Q132241", "Q868557", "Q464980", "Q182832", "Q1190554", "Q27968055", "Q57305"}
+# Clases que ya no se publican en ningún arte: películas, videojuegos, series, prendas y marcas de moda,
+# y lugares (ciudades, países, municipios) que a veces salen en las búsquedas
+CLASES_EXCLUIDAS = {"Q11424", "Q24862", "Q506240", "Q7889", "Q5398426", "Q1259759", "Q11460", "Q1618899",
+                    "Q431289", "Q4830453", "Q515", "Q486972", "Q1549591", "Q5119", "Q6256", "Q3624078",
+                    "Q2074737", "Q484170", "Q747074", "Q1637706"}
 # Clases que son claramente obras aunque no tengan autor ni fecha en Wikidata
 CLASES_OBRA = {q for a in ARTES.values() for s_, p, qs, _ in a["wikidata"] if s_ == "obra" and p == "P31" for q in qs}
-# Profesión -> arte, para no publicar a un arquitecto como escultor
-ARTE_DE_OCUPACION = {q: arte for arte, a in ARTES.items() for s_, p, qs, _ in a["wikidata"]
-                     if s_ == "persona" and p == "P106" for q in qs}
-ARTE_DE_OCUPACION.update({"Q639669": "musica", "Q177220": "musica", "Q33999": "cine", "Q2259451": "teatro",
-                          "Q3282637": "cine", "Q1323191": "moda"})
-
-
-def arte_principal(ocupaciones: list[str]) -> str | None:
-    """El arte de la primera profesión reconocible (Wikidata suele poner primero la principal)."""
-    for q in ocupaciones:
-        if q in ARTE_DE_OCUPACION:
-            return ARTE_DE_OCUPACION[q]
-    return None
 _pools: dict[str, tuple[float, list]] = {}
 
 
@@ -245,13 +228,13 @@ def _etiqueta(entidad: dict) -> str:
 
 
 async def ficha_wikidata(s, qid: str, titulo: str = "") -> dict:
-    """Línea de ficha, si es persona y una imagen de Wikimedia Commons, a partir de Wikidata."""
+    """Línea de ficha (obra — autor · año · lugar), clase del sujeto e imagen de Wikimedia Commons."""
     url = "https://www.wikidata.org/w/api.php"
     datos = await web.get_json(s, url, {"action": "wbgetentities", "ids": qid, "format": "json",
                                         "props": "labels|descriptions|claims", "languages": "es|en"})
     e = datos.get("entities", {}).get(qid, {})
     claims = e.get("claims", {})
-    es_persona = any(v.get("id") == "Q5" for v in _valores(claims, "P31") if isinstance(v, dict))
+    tipos = {v.get("id") for v in _valores(claims, "P31") if isinstance(v, dict)}
 
     def ids(*props, n=3):
         salida = []
@@ -261,53 +244,48 @@ async def ficha_wikidata(s, qid: str, titulo: str = "") -> dict:
 
     autores = ids("P170", "P86", "P57", "P84", "P50", "P178", "P287", "P175", n=2)
     sitio = ids("P195", "P276", "P131", n=1)
-    obras = ids("P800", n=3) if es_persona else []
     etiquetas = {}
-    if autores + sitio + obras:
-        d2 = await web.get_json(s, url, {"action": "wbgetentities", "ids": "|".join(autores + sitio + obras),
+    if autores + sitio:
+        d2 = await web.get_json(s, url, {"action": "wbgetentities", "ids": "|".join(autores + sitio),
                                          "format": "json", "props": "labels", "languages": "es|en"})
         etiquetas = {k: _etiqueta(v) for k, v in d2.get("entities", {}).items()}
 
     nombre = (e.get("labels", {}).get("es") or {}).get("value") or titulo or _etiqueta(e)
     desc = (e.get("descriptions", {}).get("es") or {}).get("value", "")  # solo en español
-    if es_persona:
-        nac = _anio((_valores(claims, "P569") or [None])[0])
-        fal = _anio((_valores(claims, "P570") or [None])[0])
-        vida = f" ({nac}–{fal})" if nac and fal else (f" (n. {nac})" if nac else "")
-        if nac and nac in desc:
-            vida = ""  # la descripción ya incluye los años
-        linea = f"{nombre}{vida}" + (f" — {desc}" if desc else "")
-        nombres_obras = [etiquetas[o] for o in obras if etiquetas.get(o)]
-        if nombres_obras:
-            linea += " · Obras destacadas: " + ", ".join(nombres_obras)
-    else:
-        partes = [f"{nombre} — {desc}" if desc else nombre]
-        nombres_autores = [etiquetas[a] for a in autores if etiquetas.get(a)]
-        if nombres_autores and not any(a in desc for a in nombres_autores):
-            partes.append(", ".join(nombres_autores))
-        anio = _anio((_valores(claims, "P571") or _valores(claims, "P577") or _valores(claims, "P1191") or [None])[0])
-        if anio and anio not in desc:
-            partes.append(anio)
-        if sitio and etiquetas.get(sitio[0]):
-            partes.append(etiquetas[sitio[0]])
-        linea = " · ".join(p for p in partes if p)
+    partes = [f"{nombre} — {desc}" if desc else nombre]
+    nombres_autores = [etiquetas[a] for a in autores if etiquetas.get(a)]
+    if nombres_autores and not any(a in desc for a in nombres_autores):
+        partes.append(", ".join(nombres_autores))  # el autor solo como parte de la identificación de la obra
+    anio = _anio((_valores(claims, "P571") or _valores(claims, "P577") or _valores(claims, "P1191") or [None])[0])
+    if anio and anio not in desc:
+        partes.append(anio)
+    if sitio and etiquetas.get(sitio[0]):
+        partes.append(etiquetas[sitio[0]])
+    linea = " · ".join(p for p in partes if p)
 
     imagen = None
     fotos = _valores(claims, "P18")
     if fotos and isinstance(fotos[0], str):
         imagen = f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(fotos[0].replace(' ', '_'))}?width=800"
-    tipos = {v.get("id") for v in _valores(claims, "P31") if isinstance(v, dict)}
-    if es_persona:
+    if "Q5" in tipos:
         clase = "persona"
+    elif tipos & CLASES_EXCLUIDAS:
+        clase = "excluida"  # película, videojuego, moda, lugar...
     elif tipos & CLASES_EVENTO or (_valores(claims, "P585") and not autores):
         clase = "evento"
     elif autores or _valores(claims, "P571") or _valores(claims, "P577") or _valores(claims, "P1191") \
             or tipos & CLASES_OBRA:
         clase = "obra"
     else:
-        clase = "tema"  # un estilo, un movimiento, una técnica, un lugar...
-    return {"linea": linea, "persona": es_persona, "clase": clase, "imagen": imagen,
-            "ocupaciones": ids("P106", n=6) if es_persona else []}
+        clase = "tema"  # un estilo, una etapa, una técnica...
+    return {"linea": linea, "clase": clase, "imagen": imagen}
+
+
+# Solo se publican obras y estilos/técnicas
+SUJETOS_VALIDOS = ("obra", "tema")
+# Red de seguridad por texto (descripción de Wikidata o título): nada de cine, videojuegos, moda ni bandas sonoras
+_TEXTO_EXCLUIDO = re.compile(r"banda sonora|soundtrack|videojuego|video ?game|película|pel[ií]cula|\bfilm\b|"
+                             r"serie de televisión|tv series|colección de moda|diseñador de moda|fashion", re.I)
 
 
 async def _ficha_desde_wikipedia(s, arte: str, titulo_es: str, titulo_en: str | None = None,
@@ -335,15 +313,17 @@ async def _ficha_desde_wikipedia(s, arte: str, titulo_es: str, titulo_en: str | 
         fuentes.append(_fuente("Wikipedia (español)", es["url"], es["texto"], 1, "wikipedia"))
     if en:
         fuentes.append(_fuente("Wikipedia (inglés)", en["url"], en["texto"], 1, "wikipedia"))
-    ficha = {"linea": principal["titulo"], "persona": False, "clase": "tema", "imagen": None, "ocupaciones": []}
+    ficha = {"linea": principal["titulo"], "clase": "tema", "imagen": None}
     if qid:
         try:
             ficha = await ficha_wikidata(s, qid, principal["titulo"])
         except Exception as e:  # noqa: BLE001
             log.info("Sin ficha de Wikidata para %s: %s", qid, e)
-    principal_arte = arte_principal(ficha.get("ocupaciones", []))
-    if ficha["persona"] and principal_arte and principal_arte != arte:
-        log.info("Descartado %s para %s: su profesión principal es de %s", principal["titulo"], arte, principal_arte)
+    if ficha["clase"] not in SUJETOS_VALIDOS:
+        log.info("Descartado %s para %s: es %s, no una obra ni un estilo", principal["titulo"], arte, ficha["clase"])
+        return None
+    if _TEXTO_EXCLUIDO.search(f"{principal['titulo']} {ficha['linea']}"):
+        log.info("Descartado %s para %s: cine, videojuegos o moda", principal["titulo"], arte)
         return None
     return {"clave": clave, "arte": arte, "sujeto": ficha["clase"],
             "titulo": principal["titulo"], "ficha": ficha["linea"] or principal["titulo"],
@@ -399,6 +379,8 @@ async def _desde_wikidata(s, arte: str, sujeto: str | None) -> dict | None:
 
 
 async def _desde_busqueda(s, arte: str, sujeto: str | None) -> dict | None:
+    if sujeto not in (None, "obra"):
+        return None
     semilla = random.choice(ARTES[arte]["busquedas"])
     titulos = await _buscar_wikipedia(s, semilla, random.choice([0, 0, 20, 40]))
     if not titulos:
@@ -412,10 +394,28 @@ async def _desde_busqueda(s, arte: str, sujeto: str | None) -> dict | None:
     return None
 
 
+async def _desde_estilo(s, arte: str, sujeto: str | None) -> dict | None:
+    """Un estilo, una etapa o una técnica del arte (el gótico, el claroscuro, la fuga...)."""
+    if sujeto not in (None, "tema"):
+        return None
+    semillas = list(ARTES[arte].get("estilos", []))
+    random.shuffle(semillas)
+    for semilla in semillas[:2]:
+        # primero el artículo del propio estilo; si ya se usó, artículos de estilos y técnicas cercanos
+        titulos = [semilla] + [t for t in await _buscar_wikipedia(s, semilla, 0, 10)
+                               if t != semilla and not t.startswith(("Lista", "Anexo"))][:3]
+        for t in titulos:
+            ficha = await _ficha_desde_wikipedia(s, arte, t)
+            if ficha and (t == semilla or ficha["sujeto"] == "tema"):
+                ficha["sujeto"] = "tema"
+                return ficha
+    return None
+
+
 # ----------------------------------------------------------------------------- Museos y bases de datos
 async def _desde_aic(s, arte: str, sujeto: str | None) -> dict | None:
     tipo = ARTES[arte]["museos"].get("aic")
-    if not tipo or sujeto == "persona":
+    if not tipo or sujeto not in (None, "obra"):
         return None
     filtros = [{"term": {"is_public_domain": True}}, {"exists": {"field": "image_id"}},
                {"exists": {"field": "description"}}, {"match": {"artwork_type_title": tipo}}]
@@ -453,7 +453,7 @@ CLEVELAND = "https://openaccess-api.clevelandart.org/api/artworks/"
 
 async def _desde_cleveland(s, arte: str, sujeto: str | None) -> dict | None:
     tipo = ARTES[arte]["museos"].get("cleveland")
-    if not tipo or sujeto == "persona":
+    if not tipo or sujeto not in (None, "obra"):
         return None
     base = {"has_image": "1", "limit": "50", "type": tipo}
     if tipo not in _totales_cleveland:
@@ -483,13 +483,11 @@ async def _desde_cleveland(s, arte: str, sujeto: str | None) -> dict | None:
 
 
 async def _desde_vam(s, arte: str, sujeto: str | None) -> dict | None:
-    """Victoria and Albert Museum (Londres): moda y artes escénicas."""
+    """Victoria and Albert Museum (Londres): escenografía y diseño teatral."""
     consulta = ARTES[arte]["museos"].get("vam")
-    if not consulta or sujeto == "persona":
+    if not consulta or sujeto not in (None, "obra"):
         return None
     params = {"q": consulta, "images_exist": "1", "page_size": "45", "page": str(random.randint(1, 60))}
-    if arte == "moda":
-        params["id_category"] = "THES48957"  # categoría «Fashion»
     datos = await web.get_json(s, "https://api.vam.ac.uk/v2/objects/search", params)
     registros = [r for r in datos.get("records", []) if not es_repetida(f"vam:{r.get('systemNumber')}")]
     random.shuffle(registros)
@@ -519,69 +517,8 @@ async def _desde_vam(s, arte: str, sujeto: str | None) -> dict | None:
     return None
 
 
-_token_twitch: dict = {"valor": "", "caduca": 0.0}
-
-
-async def _token_igdb(s) -> str:
-    if _token_twitch["valor"] and _token_twitch["caduca"] > time.time() + 60:
-        return _token_twitch["valor"]
-    async with s.post("https://id.twitch.tv/oauth2/token", params={
-            "client_id": config.TWITCH_CLIENT_ID, "client_secret": config.TWITCH_CLIENT_SECRET,
-            "grant_type": "client_credentials"}, timeout=web.TIMEOUT) as r:
-        r.raise_for_status()
-        datos = await r.json()
-    _token_twitch.update(valor=datos["access_token"], caduca=time.time() + int(datos.get("expires_in", 3600)))
-    return _token_twitch["valor"]
-
-
-async def _desde_igdb(s, arte: str, sujeto: str | None) -> dict | None:
-    """IGDB (Twitch): videojuegos conocidos, con su resumen; se añade Wikipedia si existe el artículo."""
-    if not ARTES[arte]["museos"].get("igdb") or sujeto == "persona" or not config.TWITCH_CLIENT_ID:
-        return None
-    token = await _token_igdb(s)
-    consulta = ("fields name,summary,storyline,first_release_date,url,cover.image_id,"
-                "involved_companies.company.name,involved_companies.developer,genres.name; "
-                "where total_rating_count > 150 & summary != null; sort total_rating_count desc; "
-                f"limit 50; offset {random.randint(0, 900)};")
-    async with s.post("https://api.igdb.com/v4/games", data=consulta, timeout=web.TIMEOUT,
-                      headers={"Client-ID": config.TWITCH_CLIENT_ID, "Authorization": f"Bearer {token}"}) as r:
-        r.raise_for_status()
-        juegos = await r.json(content_type=None)
-    juegos = [j for j in juegos if not es_repetida(f"igdb:{j.get('id')}")]
-    if not juegos:
-        return None
-    j = random.choice(juegos)
-    estudios = [c["company"]["name"] for c in j.get("involved_companies", [])
-                if c.get("developer") and isinstance(c.get("company"), dict)]
-    anio = time.gmtime(j["first_release_date"]).tm_year if j.get("first_release_date") else None
-    texto = "\n".join(filter(None, [
-        f"Videojuego: {j.get('name')}", f"Estudio: {', '.join(estudios)}" if estudios else "",
-        f"Año: {anio}" if anio else "", f"Géneros: {', '.join(g['name'] for g in j.get('genres', []))}"
-        if j.get("genres") else "", "", j.get("summary", ""), j.get("storyline", "")]))
-    ficha = {"clave": f"igdb:{j.get('id')}", "arte": arte, "sujeto": "obra", "titulo": j.get("name"),
-             "ficha": " · ".join(filter(None, [j.get("name"), "videojuego", ", ".join(estudios[:2]),
-                                               str(anio) if anio else ""])),
-             "imagen": (f"https://images.igdb.com/igdb/image/upload/t_cover_big/{j['cover']['image_id']}.jpg"
-                        if isinstance(j.get("cover"), dict) else None),
-             "fuentes": [_fuente("IGDB", j.get("url") or "https://www.igdb.com",
-                                 web.recortar(texto, LARGO_MUSEO), 1, "igdb")]}
-    # segunda fuente independiente: el artículo de Wikipedia del juego, si existe
-    try:
-        titulos = await _buscar_wikipedia(s, f"{j.get('name')} videojuego", 0, 3)
-        nombre = (j.get("name") or "").lower()
-        for t in titulos:
-            if nombre and nombre.split(":")[0] in t.lower():
-                wp = await _wikipedia(s, "es", t, LARGO_ES)
-                if wp:
-                    ficha["fuentes"].append(_fuente("Wikipedia (español)", wp["url"], wp["texto"], 1, "wikipedia"))
-                break
-    except Exception:  # noqa: BLE001
-        pass
-    return ficha
-
-
 async def _desde_europeana(s, arte: str, sujeto: str | None) -> dict | None:
-    if not config.EUROPEANA_API_KEY or sujeto == "persona":
+    if not config.EUROPEANA_API_KEY or sujeto not in (None, "obra"):
         return None
     params = {"wskey": config.EUROPEANA_API_KEY, "query": random.choice(ARTES[arte]["busquedas"]),
               "rows": "50", "profile": "rich", "reusability": "open", "media": "true", "thumbnail": "true"}
@@ -627,9 +564,11 @@ async def imagen_de(s, titulo: str) -> dict | None:
 
 # ----------------------------------------------------------------------------- Investigación
 SYSTEM_INVESTIGACION = """Eres documentalista de arte. Usa la búsqueda web para encontrar entre 3 y 5 páginas FIABLES,
-distintas de Wikipedia, sobre el tema indicado: webs de museos o instituciones, prensa cultural, revistas de arte,
-artículos de fondo o ensayos. Prioriza las que expliquen qué significa o transmite, el contexto vital del autor,
-lo que le costó crearla y su repercusión o legado. Evita tiendas, webs de deberes, foros, redes sociales y webs de citas.
+distintas de Wikipedia, sobre la obra o el estilo indicado. Por este orden de preferencia: webs de museos e
+instituciones (fichas de obra, guías, artículos del museo), Smarthistory o Google Arts & Culture, revistas de arte y
+artículos de fondo. Busca páginas con datos poco conocidos y reveladores sobre la obra: cómo se hizo, qué esconde,
+qué significa, qué cambió. Evita las listas de «curiosidades» superficiales, tiendas, webs de deberes, foros,
+redes sociales y webs de citas.
 Responde SOLO con JSON: {"paginas": [{"url": "https://...", "aporta": "qué aporta, en una frase"}]}"""
 
 
@@ -650,10 +589,12 @@ async def investigar(s, ficha: dict, maximo: int = 3) -> int:
     arte = ARTES.get(ficha["arte"], GENERAL)["nombre"]
     consulta = f"Tema: {ficha['titulo']}\nFicha: {ficha['ficha']}\nArte: {arte}"
     try:
-        texto, _, vistas = await llm.chat_con_busqueda(s, SYSTEM_INVESTIGACION,
-                                                      [{"role": "user", "content": consulta}], 500)
+        texto, vistas = await llm.buscar(s, SYSTEM_INVESTIGACION, [{"role": "user", "content": consulta}], 700)
     except Exception as e:  # noqa: BLE001
         log.info("Investigación fallida para %s: %s", ficha["titulo"], e)
+        return 0
+    if not texto and not vistas:
+        log.info("Investigación de %s: la búsqueda web no está disponible ahora", ficha["titulo"])
         return 0
     propuestas = []
     try:
@@ -706,8 +647,8 @@ async def anadir_fuentes_web(s, ficha: dict, maximo: int = 2) -> None:
 
 
 # ----------------------------------------------------------------------------- Entrada principal
-GENERADORES = [(_desde_wikidata, 3), (_desde_busqueda, 1), (_desde_aic, 3), (_desde_cleveland, 3),
-               (_desde_vam, 3), (_desde_igdb, 3), (_desde_europeana, 4)]
+GENERADORES = [(_desde_wikidata, 3), (_desde_busqueda, 1), (_desde_estilo, 2), (_desde_aic, 3),
+               (_desde_cleveland, 3), (_desde_vam, 3), (_desde_europeana, 4)]
 
 
 def _orden_ponderado(opciones: list[tuple]) -> list:
@@ -720,7 +661,7 @@ def _orden_ponderado(opciones: list[tuple]) -> list:
 
 
 async def obtener_ficha(s, arte: str, sujeto: str | None = None) -> dict:
-    """sujeto pedido: 'obra', 'persona' o None (cualquiera; puede salir también un evento o un tema)."""
+    """sujeto pedido: 'obra', 'tema' (estilo o técnica) o None (cualquiera de los dos)."""
     for funcion in _orden_ponderado(GENERADORES):
         try:
             ficha = await funcion(s, arte, sujeto)

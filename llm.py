@@ -113,6 +113,10 @@ async def _peticion(s: aiohttp.ClientSession, p: dict, mensajes: list[dict], max
         if r.status in (500, 502, 503) and not reintento:
             await asyncio.sleep(4)  # saturación momentánea: un reintento antes de pasar al siguiente
             return await repetir(reintento=True)
+        if r.status in (500, 502, 503):
+            # sigue saturado: se aparta 10 minutos para no gastar peticiones del día en errores
+            _apartado_hasta[p["nombre"]] = time.time() + 600
+            raise RuntimeError(f"{r.status} (apartado 10 min): {texto_error[:200]}")
         if r.status >= 400 and r.status != 429:
             raise RuntimeError(f"{r.status}: {texto_error[:300]}")
         if r.status != 429:
@@ -149,12 +153,17 @@ def _error(e: Exception) -> str:
     return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__  # p.ej. TimeoutError sin mensaje
 
 
+def _orden(rapido: bool) -> list[dict]:
+    """rapido=True: primero el modelo rápido (tareas sencillas como clasificar una pregunta)."""
+    return sorted(PROVEEDORES, key=lambda p: p["nombre"] != "Groq rápido") if rapido else PROVEEDORES
+
+
 async def chat(s: aiohttp.ClientSession, system: str, mensajes: list[dict], max_tokens: int = 600,
-               temperatura: float = 0.5, json_mode: bool = False) -> tuple[str, str]:
+               temperatura: float = 0.5, json_mode: bool = False, rapido: bool = False) -> tuple[str, str]:
     """Devuelve (texto, nombre del proveedor que respondió)."""
     todos = [{"role": "system", "content": system}, *mensajes]
     errores = []
-    for p in PROVEEDORES:
+    for p in _orden(rapido):
         if _apartado_hasta.get(p["nombre"], 0) > time.time():
             continue
         try:
@@ -197,7 +206,18 @@ async def chat_con_busqueda(s: aiohttp.ClientSession, system: str, mensajes: lis
                 usadas = set(_URL.findall(json.dumps(mensaje.get("executed_tools") or [], ensure_ascii=False)))
                 return texto, p["nombre"], {u.rstrip(".,;") for u in usadas}
             except Exception as e:  # noqa: BLE001
-                log.warning("Búsqueda web con %s falló: %s", p["nombre"], _error(e))
+                log.warning("Búsqueda web con %s falló: %s", p["nombre"], _error(e)[:200])
+                if _es_fallo_de_formato(e):
+                    try:  # un reintento: suele ser un fallo puntual de Groq
+                        texto, tokens, mensaje = await _peticion(s, p, todos, max_tokens, 0.2, False,
+                                                                 herramientas=[{"type": "browser_search"}])
+                        db.anotar_uso(p["nombre"], tokens)
+                        usadas = set(_URL.findall(json.dumps(mensaje.get("executed_tools") or [],
+                                                             ensure_ascii=False)))
+                        return texto, p["nombre"], {u.rstrip(".,;") for u in usadas}
+                    except Exception as e2:  # noqa: BLE001
+                        log.warning("Búsqueda web con %s falló otra vez: %s", p["nombre"], _error(e2)[:200])
+                        e = e2
                 if "429" in str(e):
                     errores.append(f"{p['nombre']}: {_error(e)}")
                     continue
@@ -213,6 +233,38 @@ async def chat_con_busqueda(s: aiohttp.ClientSession, system: str, mensajes: lis
     raise SinModelo("; ".join(errores) or "No hay proveedores de IA configurados o disponibles")
 
 
+def _es_fallo_de_formato(e: Exception) -> bool:
+    """Groq a veces no sabe leer la llamada del modelo al buscador (output_parse_failed): vale la pena repetir."""
+    return "output_parse_failed" in str(e) or "Parsing failed" in str(e)
+
+
+async def buscar(s: aiohttp.ClientSession, system: str, mensajes: list[dict],
+                 max_tokens: int = 700) -> tuple[str, set[str]]:
+    """
+    Solo búsqueda web, para la investigación de las publicaciones. Usa primero el modelo rápido (gasta menos
+    del cupo diario del principal), repite una vez si Groq no entiende la salida del modelo y NO responde sin
+    buscar: si no hay búsqueda, devuelve ("", set()) y la investigación sigue por otra vía (Brave).
+    """
+    todos = [{"role": "system", "content": system}, *mensajes]
+    for p in _orden(rapido=True):
+        if not (p["nombre"].startswith("Groq") and "gpt-oss" in p["modelo"] and not p.get("sin_busqueda")):
+            continue
+        for intento in range(2 if p["nombre"] == "Groq rápido" else 1):
+            if _apartado_hasta.get(p["nombre"], 0) > time.time():
+                break
+            try:
+                texto, tokens, mensaje = await _peticion(s, p, todos, max_tokens, 0.2, False,
+                                                         herramientas=[{"type": "browser_search"}])
+                db.anotar_uso(p["nombre"], tokens)
+                usadas = set(_URL.findall(json.dumps(mensaje.get("executed_tools") or [], ensure_ascii=False)))
+                return texto, {u.rstrip(".,;") for u in usadas}
+            except Exception as e:  # noqa: BLE001
+                log.warning("Búsqueda web con %s falló (intento %d): %s", p["nombre"], intento + 1, _error(e)[:200])
+                if not _es_fallo_de_formato(e):
+                    break
+    return "", set()
+
+
 def extraer_json(texto: str) -> dict:
     """Lee el JSON de la respuesta aunque venga rodeado de texto o de ```."""
     try:
@@ -225,12 +277,12 @@ def extraer_json(texto: str) -> dict:
 
 
 async def chat_json(s, system: str, mensajes: list[dict], max_tokens: int = 700,
-                    temperatura: float = 0.4) -> tuple[dict, str]:
-    texto, proveedor = await chat(s, system, mensajes, max_tokens, temperatura, json_mode=True)
+                    temperatura: float = 0.4, rapido: bool = False) -> tuple[dict, str]:
+    texto, proveedor = await chat(s, system, mensajes, max_tokens, temperatura, json_mode=True, rapido=rapido)
     try:
         return extraer_json(texto), proveedor
     except (json.JSONDecodeError, ValueError):
         # segundo intento sin modo JSON forzado (algunos modelos lo llevan mal)
         texto, proveedor = await chat(s, system + "\nResponde SOLO con un objeto JSON válido.", mensajes,
-                                      max_tokens, temperatura, json_mode=False)
+                                      max_tokens, temperatura, json_mode=False, rapido=rapido)
         return extraer_json(texto), proveedor

@@ -1,4 +1,4 @@
-"""Base de datos SQLite: publicaciones, preguntas, noticias ya usadas, tareas hechas y uso de la IA."""
+"""Base de datos SQLite: publicaciones, preguntas, tareas hechas, canales y uso de la IA."""
 
 import datetime
 import json
@@ -13,8 +13,8 @@ PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS publicaciones (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     numero INTEGER UNIQUE,            -- número visible (#0147), se asigna al publicar
-    clase TEXT NOT NULL,              -- 'arte' | 'newsletter'
-    tipo TEXT NOT NULL,               -- 'sabias' | 'obra' | 'autor' | 'newsletter'
+    clase TEXT NOT NULL,              -- 'arte' ('newsletter' en versiones anteriores a la v5)
+    tipo TEXT NOT NULL,               -- 'dato' (v5); 'sabias' | 'obra' | 'autor' | 'newsletter' antes
     arte TEXT,
     estado TEXT NOT NULL,             -- 'lista' | 'publicada' | 'descartada'
     clave TEXT UNIQUE,                -- identificador de la obra/tema para no repetir
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS preguntas (
     pub_id INTEGER, usuario_id TEXT, usuario TEXT,
     pregunta TEXT, respuesta TEXT, fecha TEXT
 );
-CREATE TABLE IF NOT EXISTS noticias_vistas (url TEXT PRIMARY KEY, fecha TEXT);
+CREATE TABLE IF NOT EXISTS noticias_vistas (url TEXT PRIMARY KEY, fecha TEXT);  -- sin uso desde la v5
 CREATE TABLE IF NOT EXISTS tareas (clave TEXT PRIMARY KEY, fecha TEXT);
 CREATE TABLE IF NOT EXISTS uso_llm (
     dia TEXT, proveedor TEXT, llamadas INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0,
@@ -44,6 +44,17 @@ try:  # migración: marcar qué preguntas cuentan para el límite (las que el bo
     _con.commit()
 except sqlite3.OperationalError:
     pass
+try:  # migración v5: preguntas rechazadas por no tener que ver con la publicación
+    _con.execute("ALTER TABLE preguntas ADD COLUMN rechazada INTEGER DEFAULT 0")
+    _con.commit()
+except sqlite3.OperationalError:
+    pass
+# Migración v5: la reserva preparada con el formato anterior (textos largos, autores, videojuegos, cine, moda,
+# newsletter) no se publica. Se borra (no tiene número) para que esas obras puedan volver a prepararse.
+_borradas = _con.execute("DELETE FROM publicaciones WHERE estado='lista' AND tipo != 'dato'").rowcount
+_con.commit()
+if _borradas:
+    print(f"Migración v5: {_borradas} publicaciones de la reserva anterior eliminadas")
 
 
 def ahora() -> datetime.datetime:
@@ -98,11 +109,6 @@ def sacar_de_reserva(arte: str) -> dict | None:
                               "ORDER BY id LIMIT 1", (arte,)).fetchone())
 
 
-def newsletter_lista(dia: str) -> dict | None:
-    return _fila(_con.execute("SELECT * FROM publicaciones WHERE estado='lista' AND clase='newsletter' "
-                              "AND clave LIKE ? ORDER BY id LIMIT 1", (f"newsletter:{dia}%",)).fetchone())
-
-
 def marcar_publicada(pub_id: int, mensaje_id: int | None) -> int:
     numero = (_con.execute("SELECT COALESCE(MAX(numero), 0) FROM publicaciones").fetchone()[0]) + 1
     _con.execute("UPDATE publicaciones SET estado='publicada', numero=?, publicada=?, mensaje_id=? WHERE id=?",
@@ -150,33 +156,44 @@ def arte_publicado_hoy() -> list[str]:
 
 
 # ---------------------------------------------------------------- preguntas
-def preguntas_de(pub_id: int, usuario_id: int) -> list[dict]:
-    filas = _con.execute("SELECT pregunta, respuesta, contada FROM preguntas WHERE pub_id=? AND usuario_id=? "
-                         "ORDER BY id",
-                         (pub_id, str(usuario_id))).fetchall()
-    return [dict(f) for f in filas]
+def preguntas_usadas(pub_id: int, usuario_id: int) -> int:
+    """Preguntas que cuentan para el límite: respondidas, ni rechazadas ni sin respuesta."""
+    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE pub_id=? AND usuario_id=? AND contada=1 "
+                        "AND COALESCE(rechazada, 0)=0", (pub_id, str(usuario_id))).fetchone()[0]
 
 
 def preguntas_hoy() -> int:
-    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ?", (_hoy(),)).fetchone()[0]
+    """Preguntas respondidas hoy (las rechazadas no gastan el cupo del servidor)."""
+    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ? AND COALESCE(rechazada, 0)=0",
+                        (_hoy(),)).fetchone()[0]
+
+
+def rechazos_hoy(usuario_id: int | None = None) -> int:
+    """Preguntas rechazadas hoy por no tener que ver con la publicación (de una persona o de todo el servidor)."""
+    if usuario_id is None:
+        return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ? AND rechazada=1",
+                            (_hoy(),)).fetchone()[0]
+    return _con.execute("SELECT COUNT(*) FROM preguntas WHERE substr(fecha, 1, 10) = ? AND rechazada=1 "
+                        "AND usuario_id=?", (_hoy(), str(usuario_id))).fetchone()[0]
+
+
+def ultimos_rechazos(n: int = 5) -> list[dict]:
+    filas = _con.execute("SELECT p.usuario, p.pregunta, pub.numero FROM preguntas p "
+                         "LEFT JOIN publicaciones pub ON pub.id = p.pub_id WHERE substr(p.fecha, 1, 10) = ? "
+                         "AND p.rechazada=1 ORDER BY p.id DESC LIMIT ?", (_hoy(), n)).fetchall()
+    return [dict(f) for f in filas]
 
 
 def guardar_pregunta(pub_id: int, usuario_id: int, usuario: str, pregunta: str, respuesta: str,
-                     contada: bool = True) -> None:
-    _con.execute("INSERT INTO preguntas (pub_id, usuario_id, usuario, pregunta, respuesta, fecha, contada) "
-                 "VALUES (?,?,?,?,?,?,?)",
-                 (pub_id, str(usuario_id), usuario, pregunta, respuesta, ahora().isoformat(), int(contada)))
+                     contada: bool = True, rechazada: bool = False) -> None:
+    _con.execute("INSERT INTO preguntas (pub_id, usuario_id, usuario, pregunta, respuesta, fecha, contada, "
+                 "rechazada) VALUES (?,?,?,?,?,?,?,?)",
+                 (pub_id, str(usuario_id), usuario, pregunta, respuesta, ahora().isoformat(), int(contada),
+                  int(rechazada)))
     _con.commit()
 
 
-# ---------------------------------------------------------------- noticias y tareas
-def noticia_vista(url: str) -> bool:
-    return _con.execute("SELECT 1 FROM noticias_vistas WHERE url=?", (url,)).fetchone() is not None
-
-
-def marcar_noticias(urls: list[str]) -> None:
-    _con.executemany("INSERT OR IGNORE INTO noticias_vistas VALUES (?, ?)", [(u, _hoy()) for u in urls])
-    _con.commit()
+# ---------------------------------------------------------------- tareas
 
 
 def tarea_hecha(clave: str) -> bool:
