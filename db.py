@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS uso_llm (
     dia TEXT, proveedor TEXT, llamadas INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0,
     PRIMARY KEY (dia, proveedor)
 );
+CREATE TABLE IF NOT EXISTS canales (    -- canales añadidos desde Discord con /canal
+    canal_id TEXT PRIMARY KEY, guild_id TEXT, nombre TEXT, servidor TEXT, anadido_por TEXT, fecha TEXT
+);
 """)
 _con.commit()
 try:  # migración: marcar qué preguntas cuentan para el límite (las que el bot no supo responder, no)
@@ -183,6 +186,25 @@ def tarea_hecha(clave: str) -> bool:
 def marcar_tarea(clave: str) -> None:
     _con.execute("INSERT OR IGNORE INTO tareas VALUES (?, ?)", (clave, ahora().isoformat()))
     _con.commit()
+
+
+# ---------------------------------------------------------------- canales
+def canales() -> list[dict]:
+    return [dict(f) for f in _con.execute("SELECT * FROM canales ORDER BY fecha").fetchall()]
+
+
+def anadir_canal(canal_id: int, guild_id: int, nombre: str, servidor: str, por: str) -> bool:
+    """Devuelve False si ya estaba."""
+    cur = _con.execute("INSERT OR IGNORE INTO canales VALUES (?,?,?,?,?,?)",
+                       (str(canal_id), str(guild_id), nombre, servidor, por, ahora().isoformat()))
+    _con.commit()
+    return cur.rowcount > 0
+
+
+def quitar_canal(canal_id: int) -> bool:
+    cur = _con.execute("DELETE FROM canales WHERE canal_id=?", (str(canal_id),))
+    _con.commit()
+    return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------- uso de la IA

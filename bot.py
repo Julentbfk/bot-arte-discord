@@ -5,7 +5,11 @@ Publicaciones automáticas (ver programador.py) y comandos:
   /pregunta id pregunta   -> conversación sobre una publicación (3 preguntas por persona y publicación)
   /publicar-ahora         -> (administradores) publica ya un dato de arte o el newsletter, para pruebas
   /reponer                -> (administradores) prepara ya publicaciones en reserva
-  /estado                 -> (administradores) reserva, próximas horas y uso de la IA
+  /estado                 -> (administradores) reserva, canales, próximas horas y uso de la IA
+  /canal                  -> (administradores) añade o quita el canal actual de los canales donde publica
+
+Puede estar en varios servidores y publicar en varios canales a la vez: cada publicación se envía a todos
+los canales configurados con el mismo número (#0147), así que /pregunta funciona igual en cualquiera.
 """
 
 import asyncio
@@ -87,37 +91,62 @@ class BotArte(discord.Client):
         super().__init__(intents=discord.Intents.default())  # solo comandos: no necesita leer mensajes
         self.tree = app_commands.CommandTree(self)
         self.sesion = None
+        self._sincronizados: set[int] = set()
 
     async def setup_hook(self) -> None:
         self.sesion = web.nueva_sesion()
         fuentes.es_repetida = db.clave_usada
-        if config.GUILD_ID:
-            guild = discord.Object(int(config.GUILD_ID))
+        asyncio.create_task(programador.bucle(self))
+
+    async def sincronizar(self, guild: discord.abc.Snowflake) -> None:
+        """Registra los comandos en un servidor: aparecen al instante (los globales tardan hasta 1 hora)."""
+        try:
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
-        else:
-            await self.tree.sync()
-        asyncio.create_task(programador.bucle(self))
+            self._sincronizados.add(guild.id)
+        except Exception:  # noqa: BLE001
+            log.exception("No se pudieron registrar los comandos en el servidor %s", guild.id)
+
+    # ------------------------------------------------------------ canales
+    @staticmethod
+    def ids_canales() -> list[int]:
+        """Canales del .env (CANALES / CANAL_ID) más los añadidos con /canal, sin repetir."""
+        return list(dict.fromkeys(config.CANALES + [int(c["canal_id"]) for c in db.canales()]))
+
+    async def canal(self, canal_id: int) -> discord.abc.Messageable:
+        return self.get_channel(canal_id) or await self.fetch_channel(canal_id)
 
     async def close(self) -> None:
         if self.sesion:
             await self.sesion.close()
         await super().close()
 
-    async def canal(self) -> discord.abc.Messageable:
-        return self.get_channel(config.CANAL_ID) or await self.fetch_channel(config.CANAL_ID)
-
     async def enviar(self, pub: dict) -> int | None:
-        """Publica en el canal. Devuelve el número visible (#0147)."""
+        """Publica en todos los canales con el mismo número (#0147). Devuelve ese número.
+        Si falla en algún canal, sigue con los demás; si falla en todos, la publicación vuelve a la reserva."""
+        destinos = self.ids_canales()
+        if not destinos:
+            raise RuntimeError("No hay ningún canal configurado: usa /canal en el canal donde quieras publicar")
         numero = db.marcar_publicada(pub["id"], None)
+        enviados, errores = [], []
         try:
             embed = embed_newsletter(pub, numero) if pub["clase"] == "newsletter" else embed_arte(pub, numero)
-            mensaje = await (await self.canal()).send(embed=embed)
         except Exception:
             db.revertir_a_reserva(pub["id"])
             raise
-        db.actualizar_mensaje(pub["id"], mensaje.id)
-        log.info("Publicada #%04d (%s %s)", numero, pub["clase"], pub.get("arte") or "")
+        for canal_id in destinos:
+            try:
+                mensaje = await (await self.canal(canal_id)).send(embed=embed)
+                enviados.append(f"{canal_id}:{mensaje.id}")
+            except Exception as e:  # noqa: BLE001
+                log.warning("No se pudo publicar #%04d en el canal %s: %s", numero, canal_id, e)
+                errores.append(f"{canal_id}: {type(e).__name__}: {e}")
+        if not enviados:
+            db.revertir_a_reserva(pub["id"])
+            raise RuntimeError("No se pudo publicar en ningún canal. " + " · ".join(errores)[:500])
+        db.actualizar_mensaje(pub["id"], ",".join(enviados))
+        log.info("Publicada #%04d (%s %s) en %d de %d canales", numero, pub["clase"], pub.get("arte") or "",
+                 len(enviados), len(destinos))
         return numero
 
 
@@ -280,7 +309,8 @@ async def cmd_publicar(interaction: discord.Interaction, que: app_commands.Choic
         log.exception("Error en /publicar-ahora")
         await interaction.followup.send(f"Error: {type(e).__name__}: {str(e)[:300]}", ephemeral=True)
         return
-    await interaction.followup.send(f"Publicado #{numero:04d} en <#{config.CANAL_ID}>." if numero else
+    canales = ", ".join(f"<#{c}>" for c in bot.ids_canales())
+    await interaction.followup.send(f"Publicado #{numero:04d} en {canales}." if numero else
                                     "No se pudo publicar (mira los registros con `docker compose logs bot`).",
                                     ephemeral=True)
 
@@ -307,6 +337,8 @@ async def cmd_estado(interaction: discord.Interaction) -> None:
     lineas += ["", f"**Horario:** newsletter {hn[0]:02d}:{hn[1]:02d} · arte {horas} · descanso: "
                    f"{DIAS[config.DIA_DESCANSO]} ({config.ZONA})",
                f"**IA:** {llm.descripcion()}",
+               "", "**Canales donde publica**", *lineas_canales(),
+               "",
                f"**Preguntas hoy:** {db.preguntas_hoy()} / {config.PREGUNTAS_MAX_DIA}"]
     uso = db.uso_hoy()
     if uso:
@@ -315,15 +347,97 @@ async def cmd_estado(interaction: discord.Interaction) -> None:
     await interaction.response.send_message("\n".join(lineas), ephemeral=True)
 
 
+NECESARIOS = ("view_channel", "send_messages", "embed_links")
+NOMBRES_PERMISO = {"view_channel": "Ver canal", "send_messages": "Enviar mensajes", "embed_links": "Insertar enlaces"}
+
+
+def permisos_que_faltan(canal) -> list[str]:
+    guild = getattr(canal, "guild", None)
+    if guild is None or guild.me is None:
+        return []
+    permisos = canal.permissions_for(guild.me)
+    return [NOMBRES_PERMISO[p] for p in NECESARIOS if not getattr(permisos, p)]
+
+
+def lineas_canales() -> list[str]:
+    en_env = set(config.CANALES)
+    salida = []
+    for canal_id in bot.ids_canales():
+        origen = ".env" if canal_id in en_env else "/canal"
+        canal = bot.get_channel(canal_id)
+        if canal is None:
+            salida.append(f"⚠️ `{canal_id}` ({origen}): el bot no lo ve (¿lo han borrado o no tiene acceso?)")
+            continue
+        faltan = permisos_que_faltan(canal)
+        estado = "✅" if not faltan else "⚠️ faltan permisos: " + ", ".join(faltan)
+        salida.append(f"{estado} <#{canal_id}> · {canal.guild.name} ({origen})")
+    return salida or ["Ninguno. Usa `/canal accion:Añadir este canal` en el canal donde quieras que publique."]
+
+
+@bot.tree.command(name="canal", description="(Admin) Añade o quita este canal de los canales donde publica el bot")
+@app_commands.default_permissions(administrator=True)
+@app_commands.guild_only()
+@app_commands.describe(accion="Qué hacer con el canal actual")
+@app_commands.choices(accion=[app_commands.Choice(name="Añadir este canal", value="anadir"),
+                              app_commands.Choice(name="Quitar este canal", value="quitar")])
+async def cmd_canal(interaction: discord.Interaction, accion: app_commands.Choice[str]) -> None:
+    canal = interaction.channel
+    if accion.value == "anadir":
+        if not isinstance(canal, discord.TextChannel):
+            await interaction.response.send_message("Usa este comando dentro de un canal de texto.", ephemeral=True)
+            return
+        faltan = permisos_que_faltan(canal)
+        if faltan:
+            await interaction.response.send_message(
+                f"No he añadido <#{canal.id}>: al bot le faltan estos permisos aquí: {', '.join(faltan)}. "
+                "Dáselos en Editar canal → Permisos y vuelve a probar.", ephemeral=True)
+            return
+        if canal.id in config.CANALES or not db.anadir_canal(canal.id, interaction.guild_id, canal.name,
+                                                            interaction.guild.name, str(interaction.user)):
+            texto = f"<#{canal.id}> ya estaba en la lista."
+        else:
+            log.info("Canal añadido: %s (%s) por %s", canal.id, interaction.guild.name, interaction.user)
+            texto = (f"Hecho: a partir de ahora publico también en <#{canal.id}> "
+                     f"(newsletter y publicaciones de arte, con el mismo número en todos los canales).")
+    else:
+        if canal.id in config.CANALES:
+            texto = (f"<#{canal.id}> está puesto en el archivo `.env` del servidor (CANALES o CANAL_ID). "
+                     "Para quitarlo, bórralo de ahí y ejecuta `docker compose up -d`.")
+        elif db.quitar_canal(canal.id):
+            log.info("Canal quitado: %s por %s", canal.id, interaction.user)
+            texto = f"Hecho: dejo de publicar en <#{canal.id}>. Las publicaciones antiguas se quedan."
+        else:
+            texto = f"<#{canal.id}> no estaba en la lista."
+    await interaction.response.send_message(texto, ephemeral=True)
+
+
 @bot.event
 async def on_ready() -> None:
-    log.info("Conectado como %s · canal %s · IA: %s", bot.user, config.CANAL_ID, llm.descripcion())
+    for guild in bot.guilds:
+        if guild.id not in bot._sincronizados:
+            await bot.sincronizar(guild)
+    canales = bot.ids_canales()
+    log.info("Conectado como %s · %d servidores · %d canales · IA: %s", bot.user, len(bot.guilds), len(canales),
+             llm.descripcion())
+    if not canales:
+        log.warning("No hay canales configurados: usa /canal en Discord o pon CANALES en .env")
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild) -> None:
+    log.info("Añadido al servidor %s (%s)", guild.name, guild.id)
+    await bot.sincronizar(guild)
+
+
+@bot.event
+async def on_guild_remove(guild: discord.Guild) -> None:
+    bot._sincronizados.discard(guild.id)
+    log.info("Expulsado del servidor %s (%s)", guild.name, guild.id)
 
 
 if __name__ == "__main__":
-    faltan = [n for n, v in [("DISCORD_TOKEN", config.DISCORD_TOKEN), ("CANAL_ID", config.CANAL_ID)] if not v]
-    if faltan:
-        raise SystemExit(f"Faltan variables en .env: {', '.join(faltan)}")
+    if not config.DISCORD_TOKEN:
+        raise SystemExit("Faltan variables en .env: DISCORD_TOKEN")
     if not llm.PROVEEDORES:
         raise SystemExit("No hay ninguna IA configurada: pon al menos GROQ_API_KEY o GEMINI_API_KEY en .env")
     bot.run(config.DISCORD_TOKEN, log_handler=None)
