@@ -329,6 +329,8 @@ async def cmd_reponer(interaction: discord.Interaction, cuantas: app_commands.Ra
 @app_commands.default_permissions(administrator=True)
 @app_commands.guild_only()
 async def cmd_estado(interaction: discord.Interaction) -> None:
+    # Discord da 3 segundos para contestar: primero «pensando…» y luego el resultado (hasta 15 minutos)
+    await interaction.response.defer(ephemeral=True, thinking=True)
     reserva = db.reserva_por_arte()
     lineas = ["**Reserva por arte**"]
     lineas += [f"{v['emoji']} {v['nombre']}: {reserva.get(k, 0)}" for k, v in fuentes.ARTES.items()]
@@ -344,7 +346,7 @@ async def cmd_estado(interaction: discord.Interaction) -> None:
     if uso:
         lineas.append("**Uso de la IA hoy:** " + " · ".join(f"{u['proveedor']}: {u['llamadas']} llamadas, "
                                                              f"{u['tokens']:,} tokens" for u in uso))
-    await interaction.response.send_message("\n".join(lineas), ephemeral=True)
+    await interaction.followup.send("\n".join(lineas)[:2000], ephemeral=True)
 
 
 NECESARIOS = ("view_channel", "send_messages", "embed_links")
@@ -381,14 +383,15 @@ def lineas_canales() -> list[str]:
 @app_commands.choices(accion=[app_commands.Choice(name="Añadir este canal", value="anadir"),
                               app_commands.Choice(name="Quitar este canal", value="quitar")])
 async def cmd_canal(interaction: discord.Interaction, accion: app_commands.Choice[str]) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)  # ver cmd_estado
     canal = interaction.channel
     if accion.value == "anadir":
         if not isinstance(canal, discord.TextChannel):
-            await interaction.response.send_message("Usa este comando dentro de un canal de texto.", ephemeral=True)
+            await interaction.followup.send("Usa este comando dentro de un canal de texto.", ephemeral=True)
             return
         faltan = permisos_que_faltan(canal)
         if faltan:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"No he añadido <#{canal.id}>: al bot le faltan estos permisos aquí: {', '.join(faltan)}. "
                 "Dáselos en Editar canal → Permisos y vuelve a probar.", ephemeral=True)
             return
@@ -408,7 +411,7 @@ async def cmd_canal(interaction: discord.Interaction, accion: app_commands.Choic
             texto = f"Hecho: dejo de publicar en <#{canal.id}>. Las publicaciones antiguas se quedan."
         else:
             texto = f"<#{canal.id}> no estaba en la lista."
-    await interaction.response.send_message(texto, ephemeral=True)
+    await interaction.followup.send(texto, ephemeral=True)
 
 
 @bot.event
