@@ -1,6 +1,7 @@
 """Configuración leída del archivo .env (ver .env.example)."""
 
 import os
+import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,10 +19,16 @@ def _horas(texto: str) -> list[tuple[int, int]]:
     return [tuple(int(x) for x in h.strip().split(":")) for h in texto.split(",") if h.strip()]
 
 
+def _ids(texto: str) -> list[int]:
+    return [int(x) for x in re.split(r"[,;\s]+", texto or "") if x.strip().isdigit()]
+
+
 # Discord
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-GUILD_ID = os.getenv("GUILD_ID", "").strip()
-CANAL_ID = _int("CANAL_ID", 0)
+# Canales donde publica: CANALES (varios, separados por comas) y/o el antiguo CANAL_ID.
+# Además, los administradores pueden añadir canales desde Discord con /canal (se guardan en la base de datos).
+CANALES = list(dict.fromkeys(_ids(os.getenv("CANALES", "")) + _ids(os.getenv("CANAL_ID", ""))))
+# GUILD_ID ya no hace falta: los comandos se registran solos en cada servidor donde está el bot.
 
 # Calendario (hora peninsular española; el cambio de hora es automático)
 ZONA = ZoneInfo(os.getenv("ZONA_HORARIA", "Europe/Madrid"))
@@ -42,6 +49,8 @@ GROQ_MODELO_RAPIDO = os.getenv("GROQ_MODELO_RAPIDO", "openai/gpt-oss-20b")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODELO = os.getenv("GEMINI_MODELO", "gemini-3.8-flash")
 GEMINI_RAZONAMIENTO = os.getenv("GEMINI_RAZONAMIENTO", "low").strip()
+# Si el proveedor pide esperar menos de estos segundos (límite por minuto), se espera y se reintenta
+ESPERA_MAX_LIMITE = _int("ESPERA_MAX_LIMITE", 30)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "").strip()
 OLLAMA_MODELO = os.getenv("OLLAMA_MODELO", "qwen3.5:4b")
 

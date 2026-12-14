@@ -1,6 +1,6 @@
 # Bot de arte y cultura para Discord
 
-Publica automáticamente en un canal (hora peninsular española):
+Publica automáticamente en uno o varios canales, de uno o varios servidores (hora peninsular española):
 
 - **Lunes a sábado, 8:00:** newsletter con 3 noticias de actualidad artística (prioridad: videojuegos y cine; España, Madrid y Barcelona).
 - **Lunes a sábado, 13:00 y 18:00:** publicaciones de arte de dos artes distintas: «¿Sabías que…?», «¿Conocías esta obra?» o «¿Conocías a este autor/a?».
@@ -13,7 +13,7 @@ Los miembros preguntan con `/pregunta id:147 pregunta:...` (3 preguntas por pers
 ## Puesta en marcha rápida
 
 ```bash
-cp .env.example .env      # rellena DISCORD_TOKEN, CANAL_ID, GUILD_ID y GROQ_API_KEY como mínimo
+cp .env.example .env      # rellena DISCORD_TOKEN y GROQ_API_KEY como mínimo (y CANALES, o usa /canal)
 docker compose build
 docker compose run --rm bot python probar_fuentes.py   # diagnóstico
 docker compose up -d
@@ -35,4 +35,15 @@ La guía completa (cuentas, servidor gratuito en Oracle Cloud, instalación, pru
 | `db.py` | Base de datos SQLite en `datos/bot.db` |
 | `probar_fuentes.py` | Diagnóstico de IA, fuentes y noticias |
 
-Comandos de administración: `/publicar-ahora`, `/reponer` y `/estado` (solo administradores).
+Comandos de administración: `/canal`, `/publicar-ahora`, `/reponer` y `/estado` (solo administradores).
+
+## Varios servidores y canales
+
+1. Invita al bot al otro servidor con la misma URL de invitación (scopes `bot` y `applications.commands`).
+   Los comandos `/` aparecen solos en cuanto entra.
+2. En el canal donde quieras que publique, un administrador escribe `/canal accion:Añadir este canal`.
+   Para dejar de publicar ahí: `/canal accion:Quitar este canal`.
+
+Cada publicación se envía a todos los canales con el mismo número, así que `/pregunta id:147` funciona en cualquiera.
+Los límites de preguntas son comunes a todos los servidores (protegen el cupo gratuito de la IA).
+También puedes poner los canales en `.env` (`CANALES=id1,id2`).

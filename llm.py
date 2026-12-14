@@ -52,6 +52,33 @@ def _proveedores() -> list[dict]:
 PROVEEDORES = _proveedores()
 _apartado_hasta: dict[str, float] = {}
 
+# ---------------------------------------------------------------- límites (error 429)
+# Groq tiene límites por minuto (TPM/RPM) y por día (TPD/RPD). Su aviso de error incluye siempre
+# "Upgrade to Dev Tier today", así que no basta con buscar "day": eso hacía que un simple límite por
+# minuto apartara el modelo principal una hora entera.
+_DIARIO = re.compile(r"per day|perday|\(tpd\)|\(rpd\)|daily", re.I)
+_TRY_AGAIN = re.compile(r"try again in\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)", re.I)
+_RETRY_DELAY = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')  # formato de Gemini
+_UNIDADES = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+
+
+def es_limite_diario(texto_error: str) -> bool:
+    return bool(_DIARIO.search(texto_error or ""))
+
+
+def segundos_de_espera(texto_error: str, retry_after: str | None = None) -> float | None:
+    """Cuánto pide esperar el proveedor: 'try again in 1m3.5s' (Groq), retryDelay (Gemini) o la cabecera."""
+    m = _TRY_AGAIN.search(texto_error or "")
+    if m:
+        return sum(float(n) * _UNIDADES[u] for n, u in re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", m.group(1)))
+    m = _RETRY_DELAY.search(texto_error or "")
+    if m:
+        return float(m.group(1))
+    try:
+        return float(retry_after) if retry_after else None
+    except ValueError:
+        return None
+
 
 def descripcion() -> str:
     return " → ".join(f"{p['nombre']} ({p['modelo']})" for p in PROVEEDORES) or "ninguno configurado"
@@ -73,9 +100,10 @@ async def _peticion(s: aiohttp.ClientSession, p: dict, mensajes: list[dict], max
     headers = {"Authorization": f"Bearer {p['clave']}"} if p["clave"] else {}
     repetir = lambda **kw: _peticion(s, p, mensajes, max_tokens, temperatura, json_mode,  # noqa: E731
                                      herramientas, **kw)
-    espera = TIMEOUT_BUSQUEDA if herramientas else TIMEOUT
-    async with s.post(f"{p['url']}/chat/completions", json=cuerpo, headers=headers, timeout=espera) as r:
+    timeout = TIMEOUT_BUSQUEDA if herramientas else TIMEOUT
+    async with s.post(f"{p['url']}/chat/completions", json=cuerpo, headers=headers, timeout=timeout) as r:
         texto_error = "" if r.status < 400 else await r.text()
+        retry_after = r.headers.get("retry-after")
         if r.status == 400 and "include_reasoning" in texto_error:
             p["extra"].pop("include_reasoning", None)
             return await repetir()
@@ -85,14 +113,25 @@ async def _peticion(s: aiohttp.ClientSession, p: dict, mensajes: list[dict], max
         if r.status in (500, 502, 503) and not reintento:
             await asyncio.sleep(4)  # saturación momentánea: un reintento antes de pasar al siguiente
             return await repetir(reintento=True)
-        if r.status == 429:
-            espera = float(r.headers.get("retry-after", "0") or 0)
-            # cupo diario agotado -> apartar 1 hora; por minuto -> lo que diga el proveedor
-            _apartado_hasta[p["nombre"]] = time.time() + (3600 if "day" in texto_error.lower() else max(espera, 60))
-            raise RuntimeError(f"429 cupo agotado: {texto_error[:200]}")
-        if r.status >= 400:
+        if r.status >= 400 and r.status != 429:
             raise RuntimeError(f"{r.status}: {texto_error[:300]}")
-        datos = await r.json(content_type=None)
+        if r.status != 429:
+            datos = await r.json(content_type=None)
+    if r.status == 429:
+        espera = segundos_de_espera(texto_error, retry_after)
+        if es_limite_diario(texto_error):
+            # cupo del día agotado: apartar este modelo lo que diga el proveedor (mínimo 10 min, máximo 1 h)
+            _apartado_hasta[p["nombre"]] = time.time() + min(max(espera or 3600, 600), 3600)
+            raise RuntimeError(f"429 cupo diario agotado: {texto_error[:200]}")
+        # límite por minuto: si la espera es corta, esperar y repetir una vez con el mismo modelo
+        espera = espera if espera is not None else 10
+        if espera <= config.ESPERA_MAX_LIMITE and not reintento:
+            log.info("%s: límite por minuto, espero %.1f s y reintento", p["nombre"], espera)
+            await asyncio.sleep(espera + 0.5)
+            return await repetir(reintento=True)
+        # espera larga (o ya se reintentó): pasar al siguiente proveedor y apartar este solo lo necesario
+        _apartado_hasta[p["nombre"]] = time.time() + min(max(espera, 5), 120)
+        raise RuntimeError(f"429 límite por minuto: {texto_error[:200]}")
     mensaje = datos["choices"][0]["message"]
     texto = _PENSAMIENTO.sub("", (mensaje.get("content") or "")).strip()
     if not texto:
