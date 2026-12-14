@@ -8,6 +8,9 @@ Publicaciones automáticas (ver programador.py) y comandos:
   /estado                 -> (administradores) reserva, canales, próximas horas y uso de la IA
   /canal                  -> (administradores) añade o quita el canal actual de los canales donde publica
 
+Al entrar en un servidor nuevo deja un mensaje de bienvenida con un botón «Elegir canal». Un administrador lo pulsa,
+elige el canal en un desplegable que solo ve él, recibe la confirmación en privado y el mensaje de bienvenida se borra.
+
 Puede estar en varios servidores y publicar en varios canales a la vez: cada publicación se envía a todos
 los canales configurados con el mismo número (#0147), así que /pregunta funciona igual en cualquiera.
 """
@@ -96,6 +99,7 @@ class BotArte(discord.Client):
     async def setup_hook(self) -> None:
         self.sesion = web.nueva_sesion()
         fuentes.es_repetida = db.clave_usada
+        self.add_view(VistaBienvenida())  # el botón sigue funcionando aunque el bot se reinicie
         asyncio.create_task(programador.bucle(self))
 
     async def sincronizar(self, guild: discord.abc.Snowflake) -> None:
@@ -376,6 +380,105 @@ def lineas_canales() -> list[str]:
     return salida or ["Ninguno. Usa `/canal accion:Añadir este canal` en el canal donde quieras que publique."]
 
 
+def activar_canal(canal: discord.TextChannel, usuario) -> tuple[bool, str]:
+    """Añade un canal a la lista. Devuelve (quedó activo, texto para el administrador)."""
+    faltan = permisos_que_faltan(canal)
+    if faltan:
+        return False, (f"No he activado <#{canal.id}>: al bot le faltan estos permisos ahí: {', '.join(faltan)}. "
+                       "Dáselos en Editar canal → Permisos y vuelve a probar.")
+    if canal.id in config.CANALES or not db.anadir_canal(canal.id, canal.guild.id, canal.name, canal.guild.name,
+                                                        str(usuario)):
+        return True, f"<#{canal.id}> ya estaba activo."
+    log.info("Canal añadido: %s (%s) por %s", canal.id, canal.guild.name, usuario)
+    hn = config.HORA_NEWSLETTER
+    horas = " y ".join(f"{h}:{m:02d}" for h, m in config.HORAS_PUBLICACION)
+    return True, (f"✅ Listo: publicaré en <#{canal.id}> el newsletter a las {hn[0]}:{hn[1]:02d} y arte a las {horas}, "
+                  f"de lunes a sábado (hora de España). Cualquiera puede preguntar sobre una publicación con "
+                  f"`/pregunta`. Para cambiar de canal más adelante, usa `/canal`.")
+
+
+# ---------------------------------------------------------------- bienvenida al entrar en un servidor
+def es_admin(interaction: discord.Interaction) -> bool:
+    permisos = getattr(interaction.user, "guild_permissions", None)
+    return bool(permisos and (permisos.administrator or permisos.manage_guild))
+
+
+class ElegirCanal(discord.ui.ChannelSelect):
+    def __init__(self, mensaje_bienvenida: discord.Message | None) -> None:
+        super().__init__(placeholder="Elige el canal donde publicaré…",
+                         channel_types=[discord.ChannelType.text, discord.ChannelType.news])
+        self.mensaje_bienvenida = mensaje_bienvenida
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if not es_admin(interaction):
+            await interaction.response.send_message("Solo un administrador puede elegir el canal.", ephemeral=True)
+            return
+        canal = interaction.guild.get_channel(self.values[0].id)
+        if not isinstance(canal, discord.TextChannel):
+            await interaction.response.edit_message(content="No encuentro ese canal. Prueba con otro.", view=self.view)
+            return
+        activo, texto = activar_canal(canal, interaction.user)
+        if not activo:  # faltan permisos: se queda el desplegable para elegir otro o reintentar
+            await interaction.response.edit_message(content=texto, view=self.view)
+            return
+        await interaction.response.edit_message(content=texto, view=None)
+        self.view.stop()
+        if self.mensaje_bienvenida:
+            try:
+                await self.mensaje_bienvenida.delete()  # deja el canal como estaba
+            except discord.HTTPException:
+                pass
+
+
+class VistaElegir(discord.ui.View):
+    def __init__(self, mensaje_bienvenida: discord.Message | None) -> None:
+        super().__init__(timeout=600)
+        self.add_item(ElegirCanal(mensaje_bienvenida))
+
+
+class VistaBienvenida(discord.ui.View):
+    """Botón del mensaje de bienvenida. Es persistente: funciona aunque el bot se haya reiniciado."""
+
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Elegir canal", emoji="⚙️", style=discord.ButtonStyle.primary,
+                       custom_id="bienvenida:elegir-canal")
+    async def elegir(self, interaction: discord.Interaction, _boton: discord.ui.Button) -> None:
+        if not es_admin(interaction):
+            await interaction.response.send_message("Solo un administrador del servidor puede elegir el canal.",
+                                                    ephemeral=True)
+            return
+        await interaction.response.send_message("¿En qué canal quieres que publique?", ephemeral=True,
+                                                view=VistaElegir(interaction.message))
+
+
+def canal_para_bienvenida(guild: discord.Guild) -> discord.TextChannel | None:
+    """El canal de mensajes del sistema si el bot puede escribir ahí; si no, el primero donde pueda."""
+    candidatos = ([guild.system_channel] if guild.system_channel else []) + \
+        sorted(guild.text_channels, key=lambda c: c.position)
+    return next((c for c in candidatos if not permisos_que_faltan(c)), None)
+
+
+async def enviar_bienvenida(guild: discord.Guild) -> None:
+    if any(int(c["guild_id"] or 0) == guild.id for c in db.canales()):
+        return  # ya tenía canal (por ejemplo, el bot se fue y ha vuelto)
+    canal = canal_para_bienvenida(guild)
+    if canal is None:
+        log.info("Sin canal donde dejar la bienvenida en %s: tendrán que usar /canal", guild.name)
+        return
+    embed = discord.Embed(
+        title=f"👋 ¡Hola! Soy {bot.user.name}",
+        description="Publico un newsletter cultural por la mañana y datos de arte por la tarde, de lunes a sábado.\n\n"
+                    "Un administrador puede elegir el canal donde publicaré con el botón de abajo. "
+                    "Este mensaje desaparecerá en cuanto esté configurado.",
+        color=COLOR)
+    try:
+        await canal.send(embed=embed, view=VistaBienvenida())
+    except discord.HTTPException as e:
+        log.warning("No se pudo enviar la bienvenida en %s: %s", guild.name, e)
+
+
 @bot.tree.command(name="canal", description="(Admin) Añade o quita este canal de los canales donde publica el bot")
 @app_commands.default_permissions(administrator=True)
 @app_commands.guild_only()
@@ -389,19 +492,7 @@ async def cmd_canal(interaction: discord.Interaction, accion: app_commands.Choic
         if not isinstance(canal, discord.TextChannel):
             await interaction.followup.send("Usa este comando dentro de un canal de texto.", ephemeral=True)
             return
-        faltan = permisos_que_faltan(canal)
-        if faltan:
-            await interaction.followup.send(
-                f"No he añadido <#{canal.id}>: al bot le faltan estos permisos aquí: {', '.join(faltan)}. "
-                "Dáselos en Editar canal → Permisos y vuelve a probar.", ephemeral=True)
-            return
-        if canal.id in config.CANALES or not db.anadir_canal(canal.id, interaction.guild_id, canal.name,
-                                                            interaction.guild.name, str(interaction.user)):
-            texto = f"<#{canal.id}> ya estaba en la lista."
-        else:
-            log.info("Canal añadido: %s (%s) por %s", canal.id, interaction.guild.name, interaction.user)
-            texto = (f"Hecho: a partir de ahora publico también en <#{canal.id}> "
-                     f"(newsletter y publicaciones de arte, con el mismo número en todos los canales).")
+        _, texto = activar_canal(canal, interaction.user)
     else:
         if canal.id in config.CANALES:
             texto = (f"<#{canal.id}> está puesto en el archivo `.env` del servidor (CANALES o CANAL_ID). "
@@ -430,6 +521,7 @@ async def on_ready() -> None:
 async def on_guild_join(guild: discord.Guild) -> None:
     log.info("Añadido al servidor %s (%s)", guild.name, guild.id)
     await bot.sincronizar(guild)
+    await enviar_bienvenida(guild)
 
 
 @bot.event

@@ -41,8 +41,9 @@ Comandos de administración: `/canal`, `/publicar-ahora`, `/reponer` y `/estado`
 
 1. Invita al bot al otro servidor con la misma URL de invitación (scopes `bot` y `applications.commands`).
    Los comandos `/` aparecen solos en cuanto entra.
-2. En el canal donde quieras que publique, un administrador escribe `/canal accion:Añadir este canal`.
-   Para dejar de publicar ahí: `/canal accion:Quitar este canal`.
+2. Al entrar, el bot deja un mensaje de bienvenida con el botón **Elegir canal**. Un administrador lo pulsa,
+   elige el canal en un desplegable que solo ve él y el mensaje de bienvenida se borra solo.
+   También se puede usar `/canal accion:Añadir este canal` dentro del canal, y `/canal accion:Quitar este canal` para dejar de publicar.
 
 Cada publicación se envía a todos los canales con el mismo número, así que `/pregunta id:147` funciona en cualquiera.
 Los límites de preguntas son comunes a todos los servidores (protegen el cupo gratuito de la IA).
