@@ -32,14 +32,14 @@ CANALES = list(dict.fromkeys(_ids(os.getenv("CANALES", "")) + _ids(os.getenv("CA
 
 # Calendario (hora peninsular española; el cambio de hora es automático)
 ZONA = ZoneInfo(os.getenv("ZONA_HORARIA", "Europe/Madrid"))
-HORA_NEWSLETTER = _horas(os.getenv("HORA_NEWSLETTER", "08:00"))[0]
 HORAS_PUBLICACION = _horas(os.getenv("HORAS_PUBLICACION", "13:00,18:00"))
 DIA_DESCANSO = _int("DIA_DESCANSO", 6)          # 0 = lunes ... 6 = domingo
 RESERVA_POR_ARTE = _int("RESERVA_POR_ARTE", 2)  # publicaciones preparadas por arte
 RESERVA_NOCHE = _int("RESERVA_NOCHE", 4)        # cuántas prepara como máximo cada noche
 
 # Preguntas
-PREGUNTAS_POR_PERSONA = _int("PREGUNTAS_POR_PERSONA", 3)   # por persona y publicación
+PREGUNTAS_POR_PERSONA = _int("PREGUNTAS_POR_PERSONA", 1)   # por persona y publicación
+RECHAZOS_MAX_DIA = _int("RECHAZOS_MAX_DIA", 3)             # preguntas fuera de tema por persona y día
 PREGUNTAS_MAX_DIA = _int("PREGUNTAS_MAX_DIA", 150)         # total del servidor
 
 # IA (proveedores gratuitos, en orden de preferencia)
@@ -47,7 +47,7 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODELO = os.getenv("GROQ_MODELO", "openai/gpt-oss-120b")
 GROQ_MODELO_RAPIDO = os.getenv("GROQ_MODELO_RAPIDO", "openai/gpt-oss-20b")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODELO = os.getenv("GEMINI_MODELO", "gemini-3.8-flash")
+GEMINI_MODELO = os.getenv("GEMINI_MODELO", "gemini-3.5-flash-lite")
 GEMINI_RAZONAMIENTO = os.getenv("GEMINI_RAZONAMIENTO", "low").strip()
 # Si el proveedor pide esperar menos de estos segundos (límite por minuto), se espera y se reintenta
 ESPERA_MAX_LIMITE = _int("ESPERA_MAX_LIMITE", 30)
@@ -56,8 +56,6 @@ OLLAMA_MODELO = os.getenv("OLLAMA_MODELO", "qwen3.5:4b")
 
 # Fuentes opcionales
 CONTACTO = os.getenv("CONTACTO", "").strip() or "sin-contacto"
-TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID", "").strip()
-TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "").strip()
 EUROPEANA_API_KEY = os.getenv("EUROPEANA_API_KEY", "").strip()
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
 
@@ -65,4 +63,3 @@ BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
 CARPETA_DATOS = Path(os.getenv("DATOS_DIR", Path(__file__).parent / "datos"))
 CARPETA_DATOS.mkdir(parents=True, exist_ok=True)
 ARCHIVO_DB = CARPETA_DATOS / "bot.db"
-ARCHIVO_FEEDS = Path(os.getenv("ARCHIVO_FEEDS", Path(__file__).parent / "feeds.json"))

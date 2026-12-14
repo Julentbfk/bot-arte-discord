@@ -14,22 +14,22 @@ import trafilatura
 import config
 
 log = logging.getLogger("bot-arte.web")
-USER_AGENT = f"BotArteDiscord/3.0 (+{config.CONTACTO})"
+USER_AGENT = f"BotArteDiscord/5.0 (+{config.CONTACTO})"
 TIMEOUT = aiohttp.ClientTimeout(total=30)
 
 # Nivel 1: instituciones, museos, enciclopedias. Nivel 2: medios con redacción. Resto: nivel 3.
 _NIVEL_1 = (".gob.es", ".gov", ".gov.uk", ".edu", ".museum", ".ac.uk", "museodelprado.es", "museoreinasofia.es",
             "museothyssen.org", "metmuseum.org", "moma.org", "tate.org.uk", "louvre.fr", "musee-orsay.fr",
             "rijksmuseum.nl", "britannica.com", "rae.es", "bne.es", "unesco.org", "europeana.eu",
-            "artic.edu", "clevelandart.org", "vam.ac.uk", "igdb.com", "cervantesvirtual.com")
+            "artic.edu", "clevelandart.org", "vam.ac.uk", "cervantesvirtual.com", "nga.gov",
+            "nationalgallery.org.uk", "smarthistory.org", "artsandculture.google.com", "khanacademy.org",
+            "guggenheim.org", "guggenheim-bilbao.eus", "museupicasso.bcn.cat", "mnac.cat")
 _NIVEL_2 = ("elpais.com", "elmundo.es", "lavanguardia.com", "abc.es", "rtve.es", "eldiario.es", "europapress.es",
             "efe.com", "elperiodico.com", "20minutos.es", "theguardian.com", "nytimes.com", "bbc.com", "bbc.co.uk",
-            "variety.com", "hollywoodreporter.com", "deadline.com", "archdaily.com", "archdaily.cl", "dezeen.com",
-            "fotogramas.es", "espinof.com", "sensacine.com", "3djuegos.com", "vandal.elespanol.com",
-            "eurogamer.es", "eurogamer.net", "ign.com", "polygon.com", "videogameschronicle.com", "gematsu.com",
-            "nintendolife.com", "pitchfork.com", "rollingstone.com", "mondosonoro.com", "jenesaispop.com",
-            "vogue.es", "vogue.com", "hyperallergic.com", "artnews.com", "masdearte.com", "elcultural.com",
-            "smithsonianmag.com", "nationalgeographic.com", "nationalgeographic.com.es", "imdb.com",
+            "archdaily.com", "archdaily.cl", "dezeen.com",
+            "pitchfork.com", "rollingstone.com", "mondosonoro.com", "jenesaispop.com",
+            "hyperallergic.com", "artnews.com", "masdearte.com", "elcultural.com",
+            "smithsonianmag.com", "nationalgeographic.com", "nationalgeographic.com.es",
             "allmusic.com", "time.com", "theatlantic.com", "newyorker.com", "lemonde.fr")
 _EXCLUIDOS = ("wikipedia.org", "wikidata.org", "wikimedia.org", "pinterest.", "facebook.com", "instagram.com",
               "tiktok.com", "twitter.com", "x.com", "youtube.com", "quora.com", "amazon.")

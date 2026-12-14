@@ -1,8 +1,7 @@
 """
 Calendario del bot (hora peninsular española):
 
-  Lunes a sábado  07:00 prepara el newsletter · 08:00 lo publica
-                  13:00 y 18:00 publica arte (artes distintas, sin repetir la franja anterior)
+  Lunes a sábado  13:00 y 18:00 publica un «Dato curioso» (artes distintas, sin repetir la franja anterior)
   Domingo         no publica
   Cada noche      02:30 prepara publicaciones para la reserva (RESERVA_NOCHE como máximo, unos 2 minutos cada una),
                   hasta tener RESERVA_POR_ARTE por arte. Repartirlo cada noche evita agotar el cupo diario de la IA.
@@ -19,7 +18,6 @@ import config
 import db
 import fuentes
 import llm
-import noticias
 import redaccion
 
 log = logging.getLogger("bot-arte.programador")
@@ -86,17 +84,6 @@ async def publicar_arte(bot, arte: str | None = None) -> int | None:
     return await bot.enviar(pub)
 
 
-async def publicar_newsletter(bot, dia: str) -> int | None:
-    pub = db.newsletter_lista(dia)
-    if not pub:
-        pub_id = await noticias.preparar_newsletter(bot.sesion, dia)
-        pub = db.por_id(pub_id) if pub_id else None
-    if not pub:
-        log.error("No hay newsletter para %s", dia)
-        return None
-    return await bot.enviar(pub)
-
-
 async def _tarea(clave: str, coro) -> None:
     """Ejecuta una tarea una sola vez (aunque el bot se reinicie) y registra errores."""
     db.marcar_tarea(clave)
@@ -112,13 +99,6 @@ async def ciclo(bot) -> None:
     dia = hoy.isoformat()
 
     if ahora.weekday() != config.DIA_DESCANSO:
-        hora_news = _momento(hoy, config.HORA_NEWSLETTER)
-        clave = f"prep-news-{dia}"
-        if hora_news - datetime.timedelta(hours=1) <= ahora < hora_news and not db.tarea_hecha(clave):
-            await _tarea(clave, noticias.preparar_newsletter(bot.sesion, dia))
-        clave = f"pub-news-{dia}"
-        if hora_news <= ahora < hora_news + MARGEN and not db.tarea_hecha(clave):
-            await _tarea(clave, publicar_newsletter(bot, dia))
         for h in config.HORAS_PUBLICACION:
             momento = _momento(hoy, h)
             clave = f"pub-arte-{dia}-{h[0]:02d}{h[1]:02d}"
