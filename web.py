@@ -152,3 +152,26 @@ async def buscar_web(s: aiohttp.ClientSession, consulta: str, n: int = 8) -> lis
                            headers={"X-Subscription-Token": config.BRAVE_API_KEY, "Accept": "application/json"})
     return [{"url": r.get("url", ""), "titulo": limpiar(r.get("title")), "resumen": limpiar(r.get("description"))}
             for r in (datos.get("web") or {}).get("results", []) if r.get("url")]
+
+
+# ---------------------------------------------------------------- YouTube (música en modo obra)
+def url_youtube(video_id: str) -> str:
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+async def youtube_funciona(s: aiohttp.ClientSession, video_id: str | None) -> bool:
+    """
+    Pregunta a YouTube (oEmbed) si el vídeo existe, es público y se puede reproducir fuera de YouTube,
+    que es lo que necesita Discord para mostrar el reproductor. 200 = sí; 401/403 = reproducción externa
+    desactivada o privado; 404 = borrado.
+    """
+    if not video_id or not re.fullmatch(r"[\w-]{6,20}", video_id):
+        return False
+    try:
+        async with s.get("https://www.youtube.com/oembed", params={"url": url_youtube(video_id), "format": "json"},
+                         timeout=TIMEOUT) as r:
+            return r.status == 200
+    except Exception as e:  # noqa: BLE001
+        log.info("No se pudo comprobar el vídeo de YouTube %s: %s", video_id, e)
+        return False
+
